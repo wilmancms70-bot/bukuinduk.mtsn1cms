@@ -91,8 +91,8 @@
             class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
             placeholder="••••••••" />
         </div>
-        <button type="submit"
-          class="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg transition">
+        <button type="submit" id="loginBtn"
+          class="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white font-semibold rounded-lg transition">
           Masuk ke Sistem
         </button>
         <p id="loginError" class="text-sm text-red-600 text-center hidden"></p>
@@ -121,6 +121,7 @@
     </header>
 
     <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <!-- Statistik Ringkas -->
       <section class="grid grid-cols-2 md:grid-cols-4 gap-4 no-print">
         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
           <p class="text-xs text-slate-500">Total Tercatat</p>
@@ -140,6 +141,7 @@
         </div>
       </section>
 
+      <!-- Toolbar Pencarian & Tambah Siswa -->
       <section class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3 no-print">
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
           <input type="text" id="searchInput" oninput="renderTable()"
@@ -161,6 +163,7 @@
         </button>
       </section>
 
+      <!-- Tabel Daftar Siswa -->
       <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden no-print">
         <div class="overflow-x-auto">
           <table class="w-full text-sm text-left">
@@ -194,10 +197,10 @@
               <p class="text-[10px] font-bold uppercase tracking-wider text-slate-700">
                 Kantor Kementerian Agama Kabupaten Ciamis
               </p>
-              <h2 class="text-base font-extrabold uppercase tracking-wide text-emerald-950 mt-0.5">
+              <h2 id="printNamaMadrasah" class="text-base font-extrabold uppercase tracking-wide text-emerald-950 mt-0.5">
                 MTs Negeri 1 Ciamis
               </h2>
-              <p class="text-[10px] text-slate-600 mt-0.5">
+              <p id="printAlamatMadrasah" class="text-[10px] text-slate-600 mt-0.5">
                 Jl. Panyingkiran No. 70, Kec. Ciamis, Kab. Ciamis, Jawa Barat
               </p>
             </div>
@@ -430,7 +433,7 @@
     const SUPABASE_URL = "https://sthoshsmudeaodkwpaay.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_q-VIL3qt79qJdDgJSsUFcA_qaXZUrMc";
     const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  <script>
+
     const MAPEL_LIST = [
       "Al-Quran Hadis", "Akidah Akhlak", "Fikih", "SKI",
       "Bahasa Indonesia", "Bahasa Arab", "Matematika",
@@ -441,6 +444,7 @@
     let allSiswa = [];
     let selectedSiswaId = null;
     let currentUserEmail = "";
+    let isLoadingData = false;
 
     function setScreenState(isLoggedIn) {
       const loginEl = document.getElementById("loginScreen");
@@ -454,6 +458,18 @@
       }
     }
 
+    function showLoginError(msg) {
+      const errEl = document.getElementById("loginError");
+      errEl.textContent = msg;
+      errEl.classList.remove("hidden");
+    }
+
+    function clearLoginError() {
+      const errEl = document.getElementById("loginError");
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+
     document.getElementById("mapelInputs").innerHTML = MAPEL_LIST.map((m, idx) => `
       <div>
         <label class="block text-xs font-medium mb-1">${m}</label>
@@ -461,46 +477,63 @@
       </div>
     `).join("");
 
-    async function initAuth() {
-      const { data } = await db.auth.getSession();
-      if (data?.session) {
-        currentUserEmail = data.session.user.email || "";
+    async function handleSession(session) {
+      if (session && session.user) {
+        currentUserEmail = session.user.email || "";
         document.getElementById("userBadge").textContent = currentUserEmail;
         setScreenState(true);
-        await loadSiswa();
+        if (!isLoadingData) {
+          isLoadingData = true;
+          try {
+            await loadSiswa();
+          } finally {
+            isLoadingData = false;
+          }
+        }
       } else {
+        currentUserEmail = "";
+        allSiswa = [];
+        selectedSiswaId = null;
+        closeDetail();
         setScreenState(false);
       }
     }
 
-    db.auth.onAuthStateChange(async (_event, session) => {
-      if (session) {
-        currentUserEmail = session.user.email || "";
-        document.getElementById("userBadge").textContent = currentUserEmail;
-        setScreenState(true);
-        await loadSiswa();
-      } else {
-        currentUserEmail = "";
-        setScreenState(false);
-      }
+    db.auth.onAuthStateChange((_event, session) => {
+      handleSession(session);
     });
 
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const errEl = document.getElementById("loginError");
-      errEl.classList.add("hidden");
+      clearLoginError();
+
+      const loginBtn = document.getElementById("loginBtn");
       const email = document.getElementById("loginEmail").value.trim();
       const password = document.getElementById("loginPassword").value;
-      const { error } = await db.auth.signInWithPassword({ email, password });
-      if (error) {
-        errEl.textContent = error.message;
-        errEl.classList.remove("hidden");
+
+      loginBtn.disabled = true;
+      loginBtn.textContent = "Memproses...";
+
+      try {
+        const { data, error } = await db.auth.signInWithPassword({ email, password });
+        if (error) {
+          showLoginError(error.message || "Email atau password tidak sesuai.");
+          return;
+        }
+        if (data?.session) {
+          await handleSession(data.session);
+        }
+      } catch (err) {
+        showLoginError("Terjadi gangguan koneksi ke server autentikasi.");
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.textContent = "Masuk ke Sistem";
       }
     });
 
     async function logout() {
       await db.auth.signOut();
-      setScreenState(false);
+      await handleSession(null);
     }
 
     async function loadSiswa() {
@@ -696,11 +729,17 @@
 
       const { data: profil } = await db
         .from("profil_madrasah")
-        .select("kepala_madrasah, nip_kepala")
+        .select("nama_madrasah, alamat, kepala_madrasah, nip_kepala")
         .limit(1)
         .maybeSingle();
 
       if (profil) {
+        if (profil.nama_madrasah) {
+          document.getElementById("printNamaMadrasah").textContent = profil.nama_madrasah;
+        }
+        if (profil.alamat) {
+          document.getElementById("printAlamatMadrasah").textContent = profil.alamat;
+        }
         if (profil.kepala_madrasah) {
           document.getElementById("printNamaKepala").textContent = profil.kepala_madrasah;
         }
@@ -844,7 +883,10 @@
       URL.revokeObjectURL(url);
     }
 
-    initAuth();
+    (async () => {
+      const { data } = await db.auth.getSession();
+      await handleSession(data?.session || null);
+    })();
   </script>
 </body>
 </html>
