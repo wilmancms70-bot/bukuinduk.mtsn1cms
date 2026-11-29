@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Buku Induk Digital — MTsN 1 Ciamis (Kurikulum Merdeka)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+      .print-card { box-shadow: none !important; border: 1px solid #000 !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+  <!-- KONFIGURASI SUPABASE -->
+  <script>
+    const SUPABASE_URL = "https://sthoshsmudeaodkwpaay.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_q-VIL3qt79qJdDgJSsUFcA_qaXZUrMc";
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  </script>
+
+  <!-- layar login -->
+  <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-lg p-8 border border-slate-200">
+      <div class="text-center mb-6">
+        <span class="inline-block px-3 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 mb-2">
+          Kurikulum Merdeka • Fase D
+        </span>
+        <h1 class="text-2xl font-bold text-slate-900">Buku Induk MTsN 1 Ciamis</h1>
+        <p class="text-sm text-slate-500 mt-1">Masuk menggunakan akun operator / kurikulum</p>
+      </div>
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
+          <input type="email" id="loginEmail" required
+            class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            placeholder="kurikulum@mtsn1ciamis.sch.id" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Password</label>
+          <input type="password" id="loginPassword" required
+            class="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            placeholder="••••••••" />
+        </div>
+        <button type="submit"
+          class="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg transition">
+          Masuk ke Sistem
+        </button>
+        <p id="loginError" class="text-sm text-red-600 text-center hidden"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- APLIKASI UTAMA -->
+  <div id="appScreen" class="hidden">
+    <!-- Navbar -->
+    <header class="bg-emerald-900 text-white shadow no-print">
+      <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-lg font-bold tracking-tight">BUKU INDUK DIGITAL — MTsN 1 CIAMIS</h1>
+          <p class="text-xs text-emerald-200">Sistem Arsip Induk Siswa &amp; Rekap Nilai Kurikulum Merdeka</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="userBadge" class="text-xs bg-emerald-800 px-3 py-1.5 rounded-lg text-emerald-100"></span>
+          <button onclick="exportCSV()" class="px-3 py-1.5 text-xs font-medium bg-emerald-700 hover:bg-emerald-600 rounded-lg transition">
+            Export CSV
+          </button>
+          <button onclick="logout()" class="px-3 py-1.5 text-xs font-medium bg-rose-600 hover:bg-rose-700 rounded-lg transition">
+            Keluar
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <!-- Statistik Ringkas -->
+      <section class="grid grid-cols-2 md:grid-cols-4 gap-4 no-print">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Total Tercatat</p>
+          <p id="statTotal" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Siswa Aktif</p>
+          <p id="statAktif" class="text-2xl font-bold text-emerald-700 mt-1">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Laki-laki / Perempuan</p>
+          <p id="statGender" class="text-lg font-bold text-slate-800 mt-1">0 L / 0 P</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Lulus / Mutasi</p>
+          <p id="statKeluar" class="text-2xl font-bold text-amber-700 mt-1">0</p>
+        </div>
+      </section>
+
+      <!-- Toolbar Pencarian & Tambah Siswa -->
+      <section class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3 no-print">
+        <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+          <input type="text" id="searchInput" oninput="renderTable()"
+            placeholder="Cari nama, NISN, atau No. Buku Induk..."
+            class="flex-1 min-w-[200px] px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none" />
+          <select id="filterStatus" onchange="renderTable()" class="px-3 py-2 text-sm rounded-lg border border-slate-300">
+            <option value="">Semua Status</option>
+            <option value="Aktif">Aktif</option>
+            <option value="Lulus">Lulus</option>
+            <option value="Mutasi Keluar">Mutasi Keluar</option>
+            <option value="Keluar/DO">Keluar/DO</option>
+          </select>
+          <input type="text" id="filterRombel" oninput="renderTable()" placeholder="Filter Rombel (mis. VII A)"
+            class="w-40 px-3 py-2 text-sm rounded-lg border border-slate-300" />
+        </div>
+        <button onclick="openSiswaModal()"
+          class="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-lg transition">
+          + Tambah Siswa
+        </button>
+      </section>
+
+      <!-- Tabel Daftar Siswa -->
+      <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden no-print">
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-xs">
+              <tr>
+                <th class="px-4 py-3">No. Induk</th>
+                <th class="px-4 py-3">NISN</th>
+                <th class="px-4 py-3">Nama Lengkap</th>
+                <th class="px-4 py-3">L/P</th>
+                <th class="px-4 py-3">Rombel</th>
+                <th class="px-4 py-3">Status</th>
+                <th class="px-4 py-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="siswaTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Panel Detail Buku Induk & Nilai (Muncul saat siswa dipilih) -->
+      <section id="detailSection" class="hidden bg-white p-6 rounded-xl border border-slate-200 shadow-sm print-card space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
+          <div>
+            <p class="text-xs uppercase tracking-wider text-slate-500">Lembar Buku Induk Siswa • MTsN 1 Ciamis</p>
+            <h2 id="detailNama" class="text-2xl font-bold text-slate-900"></h2>
+          </div>
+          <div class="flex items-center gap-2 no-print">
+            <button onclick="openNilaiModal()" class="px-3.5 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg">
+              + Input / Edit Nilai Semester
+            </button>
+            <button onclick="window.print()" class="px-3.5 py-2 text-sm bg-slate-800 hover:bg-slate-900 text-white font-medium rounded-lg">
+              Cetak Lembar Induk
+            </button>
+            <button onclick="closeDetail()" class="px-3 py-2 text-sm bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg">
+              Tutup
+            </button>
+          </div>
+        </div>
+
+        <div id="detailBiodata" class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm"></div>
+
+        <div>
+          <h3 class="text-base font-bold text-slate-800 mb-3">Rekap Nilai &amp; Capaian Semester (Kurikulum Merdeka)</h3>
+          <div id="detailNilaiList" class="space-y-4"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL FORM SISWA -->
+  <div id="siswaModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 shadow-xl">
+      <h3 id="siswaModalTitle" class="text-lg font-bold text-slate-900 mb-4">Form Data Induk Siswa</h3>
+      <form id="siswaForm" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+        <input type="hidden" id="siswaId" />
+        <div>
+          <label class="block font-medium mb-1">No. Buku Induk *</label>
+          <input type="text" id="no_buku_induk" required class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">NISN *</label>
+          <input type="text" id="nisn" required class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">NIK</label>
+          <input type="text" id="nik" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Nama Lengkap *</label>
+          <input type="text" id="nama_lengkap" required class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Jenis Kelamin *</label>
+          <select id="jenis_kelamin" class="w-full px-3 py-2 border rounded-lg">
+            <option value="L">Laki-laki (L)</option>
+            <option value="P">Perempuan (P)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Rombel Saat Ini</label>
+          <input type="text" id="rombel_saat_ini" placeholder="Contoh: VII A" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Tempat Lahir</label>
+          <input type="text" id="tempat_lahir" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Tanggal Lahir</label>
+          <input type="date" id="tanggal_lahir" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Asal Sekolah</label>
+          <input type="text" id="asal_sekolah" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Tanggal Diterima</label>
+          <input type="date" id="tanggal_diterima" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Nama Ayah</label>
+          <input type="text" id="nama_ayah" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Nama Ibu</label>
+          <input type="text" id="nama_ibu" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">No. HP Orang Tua/Wali</label>
+          <input type="text" id="no_hp_ortu" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Status Siswa</label>
+          <select id="status_siswa" class="w-full px-3 py-2 border rounded-lg">
+            <option value="Aktif">Aktif</option>
+            <option value="Lulus">Lulus</option>
+            <option value="Mutasi Keluar">Mutasi Keluar</option>
+            <option value="Keluar/DO">Keluar/DO</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label class="block font-medium mb-1">Alamat Lengkap</label>
+          <textarea id="alamat_siswa" rows="2" class="w-full px-3 py-2 border rounded-lg"></textarea>
+        </div>
+        <div class="md:col-span-2 flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeSiswaModal()" class="px-4 py-2 bg-slate-200 rounded-lg">Batal</button>
+          <button type="submit" class="px-4 py-2 bg-emerald-700 text-white font-semibold rounded-lg">Simpan Data</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL INPUT NILAI SEMESTER -->
+  <div id="nilaiModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 shadow-xl">
+      <h3 class="text-lg font-bold text-slate-900 mb-4">Input Rekap Nilai Semester (Kurikulum Merdeka)</h3>
+      <form id="nilaiForm" class="space-y-4 text-sm">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-medium mb-1">Tahun Pelajaran *</label>
+            <input type="text" id="nilai_tp" value="2026/2027" required class="w-full px-3 py-2 border rounded-lg" />
+          </div>
+          <div>
+            <label class="block font-medium mb-1">Semester *</label>
+            <select id="nilai_semester" class="w-full px-3 py-2 border rounded-lg">
+              <option value="Ganjil">Ganjil</option>
+              <option value="Genap">Genap</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-medium mb-1">Tingkat *</label>
+            <select id="nilai_tingkat" class="w-full px-3 py-2 border rounded-lg">
+              <option value="VII">VII</option>
+              <option value="VIII">VIII</option>
+              <option value="IX">IX</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <p class="font-semibold text-slate-700 mb-2">Nilai Mata Pelajaran (0–100)</p>
+          <div id="mapelInputs" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block font-medium mb-1">Sakit</label>
+            <input type="number" id="nilai_sakit" value="0" min="0" class="w-full px-3 py-2 border rounded-lg" />
+          </div>
+          <div>
+            <label class="block font-medium mb-1">Izin</label>
+            <input type="number" id="nilai_izin" value="0" min="0" class="w-full px-3 py-2 border rounded-lg" />
+          </div>
+          <div>
+            <label class="block font-medium mb-1">Alpa</label>
+            <input type="number" id="nilai_alpa" value="0" min="0" class="w-full px-3 py-2 border rounded-lg" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-medium mb-1">Catatan Proyek P5 / P2RA &amp; Kokurikuler</label>
+          <textarea id="nilai_p5" rows="2" class="w-full px-3 py-2 border rounded-lg"
+            placeholder="Ringkasan capaian dimensi profil / nilai rahmatan lil 'alamin..."></textarea>
+        </div>
+
+        <div>
+          <label class="block font-medium mb-1">Keputusan / Keterangan Akhir Semester</label>
+          <input type="text" id="nilai_keputusan" placeholder="Contoh: Naik ke Kelas VIII" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeNilaiModal()" class="px-4 py-2 bg-slate-200 rounded-lg">Batal</button>
+          <button type="submit" class="px-4 py-2 bg-blue-600 text-white font-semibold rounded-lg">Simpan Nilai</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const MAPEL_LIST = [
+      "Al-Quran Hadis", "Akidah Akhlak", "Fikih", "SKI",
+      "Bahasa Indonesia", "Bahasa Arab", "Matematika",
+      "IPA", "IPS", "Bahasa Inggris", "PJOK",
+      "Informatika", "Seni Budaya/prakarya", "Muatan Lokal Bahasa Sunda"
+    ];
+
+    let allSiswa = [];
+    let selectedSiswaId = null;
+
+    // Render input mapel di modal nilai
+    document.getElementById("mapelInputs").innerHTML = MAPEL_LIST.map((m, idx) => `
+      <div>
+        <label class="block text-xs font-medium mb-1">${m}</label>
+        <input type="number" step="0.01" min="0" max="100" id="mapel_${idx}" class="w-full px-2.5 py-1.5 border rounded-lg" />
+      </div>
+    `).join("");
+
+    // Auth Listener
+    db.auth.onAuthStateChange(async (_event, session) => {
+      if (session) {
+        document.getElementById("loginScreen").classList.add("hidden");
+        document.getElementById("appScreen").classList.remove("hidden");
+        document.getElementById("userBadge").textContent = session.user.email;
+        await loadSiswa();
+      } else {
+        document.getElementById("loginScreen").classList.remove("hidden");
+        document.getElementById("appScreen").classList.add("hidden");
+      }
+    });
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("loginError");
+      errEl.classList.add("hidden");
+      const email = document.getElementById("loginEmail").value.trim();
+      const password = document.getElementById("loginPassword").value;
+      const { error } = await db.auth.signInWithPassword({ email, password });
+      if (error) {
+        errEl.textContent = error.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    async function logout() {
+      await db.auth.signOut();
+    }
+
+    async function loadSiswa() {
+      const { data, error } = await db
+        .from("siswa_buku_induk")
+        .select("*")
+        .order("no_buku_induk", { ascending: true });
+
+      if (error) {
+        alert("Gagal memuat data siswa: " + error.message);
+        return;
+      }
+      allSiswa = data || [];
+      updateStats();
+      renderTable();
+    }
+
+    function updateStats() {
+      const total = allSiswa.length;
+      const aktif = allSiswa.filter(s => s.status_siswa === "Aktif").length;
+      const laki = allSiswa.filter(s => s.jenis_kelamin === "L").length;
+      const per = allSiswa.filter(s => s.jenis_kelamin === "P").length;
+      const keluar = allSiswa.filter(s => s.status_siswa !== "Aktif").length;
+
+      document.getElementById("statTotal").textContent = total;
+      document.getElementById("statAktif").textContent = aktif;
+      document.getElementById("statGender").textContent = `${laki} L / ${per} P`;
+      document.getElementById("statKeluar").textContent = keluar;
+    }
+
+    function renderTable() {
+      const q = document.getElementById("searchInput").value.toLowerCase().trim();
+      const st = document.getElementById("filterStatus").value;
+      const rb = document.getElementById("filterRombel").value.toLowerCase().trim();
+
+      const filtered = allSiswa.filter(s => {
+        const matchQ = !q ||
+          (s.nama_lengkap || "").toLowerCase().includes(q) ||
+          (s.nisn || "").toLowerCase().includes(q) ||
+          (s.no_buku_induk || "").toLowerCase().includes(q);
+        const matchSt = !st || s.status_siswa === st;
+        const matchRb = !rb || (s.rombel_saat_ini || "").toLowerCase().includes(rb);
+        return matchQ && matchSt && matchRb;
+      });
+
+      const tbody = document.getElementById("siswaTableBody");
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">Belum ada data siswa yang cocok.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(s => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-4 py-3 font-mono text-xs">${s.no_buku_induk}</td>
+          <td class="px-4 py-3 font-mono text-xs">${s.nisn}</td>
+          <td class="px-4 py-3 font-semibold text-slate-900">${s.nama_lengkap}</td>
+          <td class="px-4 py-3">${s.jenis_kelamin}</td>
+          <td class="px-4 py-3">${s.rombel_saat_ini || "-"}</td>
+          <td class="px-4 py-3">
+            <span class="px-2 py-0.5 text-xs rounded-full font-medium ${
+              s.status_siswa === "Aktif"
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-amber-100 text-amber-800"
+            }">${s.status_siswa}</span>
+          </td>
+          <td class="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+            <button onclick="openDetail('${s.id}')" class="text-emerald-700 hover:underline font-medium">Buku Induk</button>
+            <button onclick="editSiswa('${s.id}')" class="text-blue-600 hover:underline">Edit</button>
+            <button onclick="deleteSiswa('${s.id}')" class="text-rose-600 hover:underline">Hapus</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function openSiswaModal() {
+      document.getElementById("siswaForm").reset();
+      document.getElementById("siswaId").value = "";
+      document.getElementById("siswaModalTitle").textContent = "Tambah Data Induk Siswa";
+      const m = document.getElementById("siswaModal");
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+    }
+
+    function closeSiswaModal() {
+      const m = document.getElementById("siswaModal");
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    }
+
+    function editSiswa(id) {
+      const s = allSiswa.find(item => item.id === id);
+      if (!s) return;
+      openSiswaModal();
+      document.getElementById("siswaModalTitle").textContent = "Edit Data Induk Siswa";
+      document.getElementById("siswaId").value = s.id;
+      for (const key of [
+        "no_buku_induk", "nisn", "nik", "nama_lengkap", "jenis_kelamin",
+        "rombel_saat_ini", "tempat_lahir", "tanggal_lahir", "asal_sekolah",
+        "tanggal_diterima", "nama_ayah", "nama_ibu", "no_hp_ortu",
+        "status_siswa", "alamat_siswa"
+      ]) {
+        const el = document.getElementById(key);
+        if (el) el.value = s[key] || "";
+      }
+    }
+
+    document.getElementById("siswaForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("siswaId").value;
+      const payload = {
+        no_buku_induk: document.getElementById("no_buku_induk").value.trim(),
+        nisn: document.getElementById("nisn").value.trim(),
+        nik: document.getElementById("nik").value.trim() || null,
+        nama_lengkap: document.getElementById("nama_lengkap").value.trim(),
+        jenis_kelamin: document.getElementById("jenis_kelamin").value,
+        rombel_saat_ini: document.getElementById("rombel_saat_ini").value.trim() || null,
+        tempat_lahir: document.getElementById("tempat_lahir").value.trim() || null,
+        tanggal_lahir: document.getElementById("tanggal_lahir").value || null,
+        asal_sekolah: document.getElementById("asal_sekolah").value.trim() || null,
+        tanggal_diterima: document.getElementById("tanggal_diterima").value || null,
+        nama_ayah: document.getElementById("nama_ayah").value.trim() || null,
+        nama_ibu: document.getElementById("nama_ibu").value.trim() || null,
+        no_hp_ortu: document.getElementById("no_hp_ortu").value.trim() || null,
+        status_siswa: document.getElementById("status_siswa").value,
+        alamat_siswa: document.getElementById("alamat_siswa").value.trim() || null
+      };
+
+      const res = id
+        ? await db.from("siswa_buku_induk").update(payload).eq("id", id)
+        : await db.from("siswa_buku_induk").insert([payload]);
+
+      if (res.error) {
+        alert("Gagal menyimpan: " + res.error.message);
+        return;
+      }
+      closeSiswaModal();
+      await loadSiswa();
+      if (selectedSiswaId === id) await openDetail(id);
+    });
+
+    async function deleteSiswa(id) {
+      if (!confirm("Hapus data siswa ini beserta seluruh rekap nilainya?")) return;
+      const { error } = await db.from("siswa_buku_induk").delete().eq("id", id);
+      if (error) {
+        alert("Gagal menghapus: " + error.message);
+        return;
+      }
+      if (selectedSiswaId === id) closeDetail();
+      await loadSiswa();
+    }
+
+    async function openDetail(id) {
+      selectedSiswaId = id;
+      const s = allSiswa.find(item => item.id === id);
+      if (!s) return;
+
+      document.getElementById("detailSection").classList.remove("hidden");
+      document.getElementById("detailNama").textContent = s.nama_lengkap;
+      document.getElementById("detailBiodata").innerHTML = `
+        <div><span class="text-slate-500">No. Buku Induk:</span> <strong>${s.no_buku_induk}</strong></div>
+        <div><span class="text-slate-500">NISN:</span> <strong>${s.nisn}</strong></div>
+        <div><span class="text-slate-500">NIK:</span> ${s.nik || "-"}</div>
+        <div><span class="text-slate-500">TTL:</span> ${s.tempat_lahir || "-"}, ${s.tanggal_lahir || "-"}</div>
+        <div><span class="text-slate-500">Jenis Kelamin:</span> ${s.jenis_kelamin === "L" ? "Laki-laki" : "Perempuan"}</div>
+        <div><span class="text-slate-500">Rombel / Status:</span> ${s.rombel_saat_ini || "-"} (${s.status_siswa})</div>
+        <div><span class="text-slate-500">Asal Sekolah:</span> ${s.asal_sekolah || "-"}</div>
+        <div><span class="text-slate-500">Orang Tua:</span> Ayah: ${s.nama_ayah || "-"} / Ibu: ${s.nama_ibu || "-"}</div>
+        <div><span class="text-slate-500">Kontak Ortu:</span> ${s.no_hp_ortu || "-"}</div>
+        <div class="md:col-span-3"><span class="text-slate-500">Alamat:</span> ${s.alamat_siswa || "-"}</div>
+      `;
+
+      const { data: nilaiRows, error } = await db
+        .from("nilai_buku_induk")
+        .select("*")
+        .eq("siswa_id", id)
+        .order("tahun_pelajaran", { ascending: true });
+
+      const container = document.getElementById("detailNilaiList");
+      if (error || !nilaiRows || !nilaiRows.length) {
+        container.innerHTML = `<p class="text-sm text-slate-400">Belum ada rekap nilai semester untuk siswa ini.</p>`;
+        return;
+      }
+
+      container.innerHTML = nilaiRows.map(n => {
+        const mapelObj = n.nilai_mapel || {};
+        const rowsHtml = Object.entries(mapelObj).map(([mapel, val]) =>
+          `<div class="flex justify-between border-b border-slate-100 py-1 text-xs"><span>${mapel}</span><strong>${val}</strong></div>`
+        ).join("");
+        return `
+          <div class="border border-slate-200 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-50 px-3 py-2 rounded-lg">
+              <span class="font-bold text-slate-800">Kelas ${n.tingkat} • TP ${n.tahun_pelajaran} • Semester ${n.semester}</span>
+              <span class="text-xs font-semibold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-full">
+                Rata-rata: ${n.rata_rata ?? "-"}
+              </span>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-3 gap-x-6">${rowsHtml}</div>
+            <div class="text-xs text-slate-600 pt-2 border-t flex flex-wrap gap-4">
+              <span>Absensi: S=${n.sakit}, I=${n.izin}, A=${n.alpa}</span>
+              <span>Keputusan: <strong>${n.keputusan_semester || "-"}</strong></span>
+            </div>
+            ${n.catatan_p5_p2ra ? `<p class="text-xs text-slate-600 bg-amber-50 p-2.5 rounded-lg"><strong>P5 / P2RA:</strong> ${n.catatan_p5_p2ra}</p>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function closeDetail() {
+      selectedSiswaId = null;
+      document.getElementById("detailSection").classList.add("hidden");
+    }
+
+    function openNilaiModal() {
+      if (!selectedSiswaId) return;
+      document.getElementById("nilaiForm").reset();
+      MAPEL_LIST.forEach((_m, idx) => {
+        document.getElementById(`mapel_${idx}`).value = "";
+      });
+      const m = document.getElementById("nilaiModal");
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+    }
+
+    function closeNilaiModal() {
+      const m = document.getElementById("nilaiModal");
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    }
+
+    document.getElementById("nilaiForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!selectedSiswaId) return;
+
+      const nilaiMapel = {};
+      const angka = [];
+      MAPEL_LIST.forEach((m, idx) => {
+        const raw = document.getElementById(`mapel_${idx}`).value;
+        if (raw !== "") {
+          const num = parseFloat(raw);
+          nilaiMapel[m] = num;
+          angka.push(num);
+        }
+      });
+
+      const rataRata = angka.length
+        ? Number((angka.reduce((a, b) => a + b, 0) / angka.length).toFixed(2))
+        : null;
+
+      const s = allSiswa.find(item => item.id === selectedSiswaId);
+      const payload = {
+        siswa_id: selectedSiswaId,
+        tahun_pelajaran: document.getElementById("nilai_tp").value.trim(),
+        semester: document.getElementById("nilai_semester").value,
+        tingkat: document.getElementById("nilai_tingkat").value,
+        rombel: s ? s.rombel_saat_ini : null,
+        nilai_mapel: nilaiMapel,
+        rata_rata: rataRata,
+        sakit: parseInt(document.getElementById("nilai_sakit").value || "0", 10),
+        izin: parseInt(document.getElementById("nilai_izin").value || "0", 10),
+        alpa: parseInt(document.getElementById("nilai_alpa").value || "0", 10),
+        catatan_p5_p2ra: document.getElementById("nilai_p5").value.trim() || null,
+        keputusan_semester: document.getElementById("nilai_keputusan").value.trim() || null
+      };
+
+      const { error } = await db
+        .from("nilai_buku_induk")
+        .upsert(payload, { onConflict: "siswa_id,tahun_pelajaran,semester" });
+
+      if (error) {
+        alert("Gagal menyimpan nilai: " + error.message);
+        return;
+      }
+      closeNilaiModal();
+      await openDetail(selectedSiswaId);
+    });
+
+    function exportCSV() {
+      if (!allSiswa.length) {
+        alert("Tidak ada data untuk diexport.");
+        return;
+      }
+      const headers = [
+        "no_buku_induk", "nisn", "nik", "nama_lengkap", "jenis_kelamin",
+        "tempat_lahir", "tanggal_lahir", "rombel_saat_ini", "status_siswa",
+        "asal_sekolah", "nama_ayah", "nama_ibu", "no_hp_ortu", "alamat_siswa"
+      ];
+      const csvRows = [
+        headers.join(","),
+        ...allSiswa.map(row =>
+          headers.map(h => `"${String(row[h] ?? "").replace(/"/g, '""')}"`).join(",")
+        )
+      ];
+      const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "buku_induk_mtsn1_ciamis.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
