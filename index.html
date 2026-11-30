@@ -108,8 +108,11 @@
           <h1 class="text-lg font-bold tracking-tight">BUKU INDUK DIGITAL — MTsN 1 CIAMIS</h1>
           <p class="text-xs text-emerald-200">Sistem Arsip Induk Siswa &amp; Rekap Nilai Kurikulum Merdeka</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <span id="userBadge" class="text-xs bg-emerald-800 px-3 py-1.5 rounded-lg text-emerald-100"></span>
+          <button type="button" onclick="openImportModal()" class="px-3 py-1.5 text-xs font-medium bg-amber-600 hover:bg-amber-700 rounded-lg transition">
+            Import CSV
+          </button>
           <button type="button" onclick="exportCSV()" class="px-3 py-1.5 text-xs font-medium bg-emerald-700 hover:bg-emerald-600 rounded-lg transition">
             Export CSV
           </button>
@@ -281,6 +284,63 @@
     </main>
   </div>
 
+  <!-- MODAL IMPORT CSV SISWA & NILAI -->
+  <div id="importModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h3 class="text-lg font-bold text-slate-900">Import Massal CSV (Siswa / Nilai RDM)</h3>
+        <button type="button" onclick="closeImportModal()" class="text-slate-500 hover:text-slate-800 text-sm">✕</button>
+      </div>
+
+      <div class="flex gap-2">
+        <button type="button" id="tabImportSiswa" onclick="switchImportTab('siswa')"
+          class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 text-white">
+          Import Data Siswa
+        </button>
+        <button type="button" id="tabImportNilai" onclick="switchImportTab('nilai')"
+          class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-200 text-slate-700">
+          Import Nilai Semester
+        </button>
+      </div>
+
+      <div id="importInfoSiswa" class="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+        <p class="font-semibold text-slate-800">Header CSV Siswa yang didukung:</p>
+        <p class="font-mono text-[11px] text-slate-600 break-all">
+          no_buku_induk,nisn,nik,nama_lengkap,jenis_kelamin,tempat_lahir,tanggal_lahir,rombel_saat_ini,status_siswa,asal_sekolah,tanggal_diterima,nama_ayah,nama_ibu,no_hp_ortu,alamat_siswa
+        </p>
+        <button type="button" onclick="downloadTemplateSiswa()" class="text-emerald-700 font-semibold hover:underline">
+          Unduh Contoh Template CSV Siswa
+        </button>
+      </div>
+
+      <div id="importInfoNilai" class="hidden text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+        <p class="font-semibold text-slate-800">Header CSV Nilai Semester (cocok untuk rekap RDM/spreadsheet):</p>
+        <p class="font-mono text-[11px] text-slate-600 break-all">
+          nisn,tahun_pelajaran,semester,tingkat,rombel,sakit,izin,alpa,catatan_p5_p2ra,keputusan_semester,Al-Quran Hadis,Akidah Akhlak,Fikih,SKI,Bahasa Indonesia,Bahasa Arab,Matematika,IPA,IPS,Bahasa Inggris,PJOK,Informatika,Seni Budaya,Muatan Lokal
+        </p>
+        <button type="button" onclick="downloadTemplateNilai()" class="text-blue-700 font-semibold hover:underline">
+          Unduh Contoh Template CSV Nilai
+        </button>
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium mb-1">Pilih File CSV (.csv)</label>
+        <input type="file" id="csvFileInput" accept=".csv,text/csv"
+          class="w-full text-sm border border-slate-300 rounded-lg p-2 bg-white" />
+      </div>
+
+      <div id="importStatus" class="hidden text-xs p-3 rounded-xl bg-slate-100 text-slate-800 whitespace-pre-line"></div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeImportModal()" class="px-4 py-2 text-sm bg-slate-200 rounded-lg">Tutup</button>
+        <button type="button" id="runImportBtn" onclick="processCSVImport()"
+          class="px-4 py-2 text-sm bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg">
+          Proses Import
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL FORM SISWA -->
   <div id="siswaModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 no-print">
     <div class="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 shadow-xl">
@@ -445,6 +505,7 @@
     let selectedSiswaId = null;
     let currentUserEmail = "";
     let isLoadingData = false;
+    let activeImportMode = "siswa";
 
     function setScreenState(isLoggedIn) {
       const loginEl = document.getElementById("loginScreen");
@@ -858,6 +919,307 @@
       await openDetail(selectedSiswaId);
     });
 
+    // --- FITUR IMPORT CSV ---
+    function openImportModal() {
+      document.getElementById("csvFileInput").value = "";
+      const st = document.getElementById("importStatus");
+      st.textContent = "";
+      st.classList.add("hidden");
+      switchImportTab("siswa");
+      const m = document.getElementById("importModal");
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+    }
+
+    function closeImportModal() {
+      const m = document.getElementById("importModal");
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    }
+
+    function switchImportTab(mode) {
+      activeImportMode = mode;
+      const btnSiswa = document.getElementById("tabImportSiswa");
+      const btnNilai = document.getElementById("tabImportNilai");
+      const infoSiswa = document.getElementById("importInfoSiswa");
+      const infoNilai = document.getElementById("importInfoNilai");
+
+      if (mode === "siswa") {
+        btnSiswa.className = "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 text-white";
+        btnNilai.className = "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-200 text-slate-700";
+        infoSiswa.classList.remove("hidden");
+        infoNilai.classList.add("hidden");
+      } else {
+        btnNilai.className = "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white";
+        btnSiswa.className = "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-200 text-slate-700";
+        infoNilai.classList.remove("hidden");
+        infoSiswa.classList.add("hidden");
+      }
+    }
+
+    function parseCSVText(text) {
+      const cleanText = text.replace(/^\uFEFF/, "");
+      const rows = [];
+      let row = [];
+      let field = "";
+      let inQuotes = false;
+
+      // Deteksi delimiter koma atau titik koma pada baris pertama
+      const firstLine = cleanText.split(/\r?\n/)[0] || "";
+      const commaCount = (firstLine.match(/,/g) || []).length;
+      const semiCount = (firstLine.match(/;/g) || []).length;
+      const delimiter = semiCount > commaCount ? ";" : ",";
+
+      for (let i = 0; i < cleanText.length; i++) {
+        const ch = cleanText[i];
+        const next = cleanText[i + 1];
+
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            field += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            field += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === delimiter) {
+            row.push(field.trim());
+            field = "";
+          } else if (ch === "\n") {
+            row.push(field.trim());
+            if (row.some(cell => cell !== "")) rows.push(row);
+            row = [];
+            field = "";
+          } else if (ch !== "\r") {
+            field += ch;
+          }
+        }
+      }
+
+      if (field !== "" || row.length > 0) {
+        row.push(field.trim());
+        if (row.some(cell => cell !== "")) rows.push(row);
+      }
+
+      if (!rows.length) return [];
+      const headers = rows[0].map(h => h.trim());
+      return rows.slice(1).map(r => {
+        const obj = {};
+        headers.forEach((h, idx) => {
+          obj[h] = r[idx] !== undefined ? r[idx] : "";
+        });
+        return obj;
+      });
+    }
+
+    async function processCSVImport() {
+      const fileInput = document.getElementById("csvFileInput");
+      const statusEl = document.getElementById("importStatus");
+      const runBtn = document.getElementById("runImportBtn");
+
+      if (!fileInput.files || !fileInput.files[0]) {
+        alert("Silakan pilih file CSV terlebih dahulu.");
+        return;
+      }
+
+      runBtn.disabled = true;
+      runBtn.textContent = "Mengimpor...";
+      statusEl.classList.remove("hidden");
+      statusEl.textContent = "Membaca dan memproses file CSV...";
+
+      try {
+        const rawText = await fileInput.files[0].text();
+        const records = parseCSVText(rawText);
+        if (!records.length) {
+          statusEl.textContent = "File CSV kosong atau tidak memiliki baris data.";
+          return;
+        }
+
+        if (activeImportMode === "siswa") {
+          const validRows = [];
+          const skipped = [];
+
+          records.forEach((r, index) => {
+            const noInduk = (r.no_buku_induk || "").trim();
+            const nisn = (r.nisn || "").trim();
+            const nama = (r.nama_lengkap || "").trim();
+            if (!noInduk || !nisn || !nama) {
+              skipped.push(`Baris ${index + 2}: no_buku_induk / nisn / nama_lengkap kosong`);
+              return;
+            }
+            const jk = (r.jenis_kelamin || "L").toUpperCase() === "P" ? "P" : "L";
+            const statusValid = ["Aktif", "Lulus", "Mutasi Keluar", "Keluar/DO"].includes(r.status_siswa)
+              ? r.status_siswa
+              : "Aktif";
+
+            validRows.push({
+              no_buku_induk: noInduk,
+              nisn: nisn,
+              nik: (r.nik || "").trim() || null,
+              nama_lengkap: nama,
+              jenis_kelamin: jk,
+              tempat_lahir: (r.tempat_lahir || "").trim() || null,
+              tanggal_lahir: (r.tanggal_lahir || "").trim() || null,
+              rombel_saat_ini: (r.rombel_saat_ini || "").trim() || null,
+              status_siswa: statusValid,
+              asal_sekolah: (r.asal_sekolah || "").trim() || null,
+              tanggal_diterima: (r.tanggal_diterima || "").trim() || null,
+              nama_ayah: (r.nama_ayah || "").trim() || null,
+              nama_ibu: (r.nama_ibu || "").trim() || null,
+              no_hp_ortu: (r.no_hp_ortu || "").trim() || null,
+              alamat_siswa: (r.alamat_siswa || "").trim() || null
+            });
+          });
+
+          if (!validRows.length) {
+            statusEl.textContent = "Tidak ada baris siswa valid untuk diimpor.\n" + skipped.join("\n");
+            return;
+          }
+
+          const { error } = await db
+            .from("siswa_buku_induk")
+            .upsert(validRows, { onConflict: "nisn" });
+
+          if (error) {
+            statusEl.textContent = "Gagal import siswa: " + error.message;
+            return;
+          }
+
+          await loadSiswa();
+          statusEl.textContent = `Berhasil mengimpor/memperbarui ${validRows.length} data siswa.` +
+            (skipped.length ? `\nDiabaikan (${skipped.length}):\n` + skipped.join("\n") : "");
+        } else {
+          // Import nilai semester berdasarkan NISN
+          if (!allSiswa.length) await loadSiswa();
+          const siswaByNisn = new Map(allSiswa.map(s => [String(s.nisn).trim(), s]));
+
+          const nilaiPayloads = [];
+          const skipped = [];
+
+          records.forEach((r, index) => {
+            const nisn = (r.nisn || "").trim();
+            const tp = (r.tahun_pelajaran || "").trim();
+            const semester = (r.semester || "").trim();
+            const tingkat = (r.tingkat || "").trim();
+
+            const siswaMatch = siswaByNisn.get(nisn);
+            if (!siswaMatch) {
+              skipped.push(`Baris ${index + 2}: NISN "${nisn}" tidak ditemukan di data siswa`);
+              return;
+            }
+            if (!tp || !["Ganjil", "Genap"].includes(semester) || !["VII", "VIII", "IX"].includes(tingkat)) {
+              skipped.push(`Baris ${index + 2}: tahun_pelajaran / semester (Ganjil/Genap) / tingkat (VII/VIII/IX) tidak valid`);
+              return;
+            }
+
+            const nilaiMapel = {};
+            const angka = [];
+            MAPEL_LIST.forEach(mapel => {
+              const rawVal = r[mapel];
+              if (rawVal !== undefined && String(rawVal).trim() !== "") {
+                const num = parseFloat(String(rawVal).replace(",", "."));
+                if (!Number.isNaN(num)) {
+                  nilaiMapel[mapel] = num;
+                  angka.push(num);
+                }
+              }
+            });
+
+            const rataRata = angka.length
+              ? Number((angka.reduce((a, b) => a + b, 0) / angka.length).toFixed(2))
+              : null;
+
+            nilaiPayloads.push({
+              siswa_id: siswaMatch.id,
+              tahun_pelajaran: tp,
+              semester: semester,
+              tingkat: tingkat,
+              rombel: (r.rombel || "").trim() || siswaMatch.rombel_saat_ini || null,
+              nilai_mapel: nilaiMapel,
+              rata_rata: rataRata,
+              sakit: parseInt(r.sakit || "0", 10) || 0,
+              izin: parseInt(r.izin || "0", 10) || 0,
+              alpa: parseInt(r.alpa || "0", 10) || 0,
+              catatan_p5_p2ra: (r.catatan_p5_p2ra || "").trim() || null,
+              keputusan_semester: (r.keputusan_semester || "").trim() || null
+            });
+          });
+
+          if (!nilaiPayloads.length) {
+            statusEl.textContent = "Tidak ada baris nilai valid untuk diimpor.\n" + skipped.join("\n");
+            return;
+          }
+
+          const { error } = await db
+            .from("nilai_buku_induk")
+            .upsert(nilaiPayloads, { onConflict: "siswa_id,tahun_pelajaran,semester" });
+
+          if (error) {
+            statusEl.textContent = "Gagal import nilai: " + error.message;
+            return;
+          }
+
+          if (selectedSiswaId) await openDetail(selectedSiswaId);
+          statusEl.textContent = `Berhasil mengimpor/memperbarui ${nilaiPayloads.length} rekap nilai semester.` +
+            (skipped.length ? `\nDiabaikan (${skipped.length}):\n` + skipped.join("\n") : "");
+        }
+      } catch (err) {
+        statusEl.textContent = "Terjadi kesalahan saat membaca file: " + (err.message || err);
+      } finally {
+        runBtn.disabled = false;
+        runBtn.textContent = "Proses Import";
+      }
+    }
+
+    function triggerDownloadFile(filename, content) {
+      const blob = new Blob(["\uFEFF" + content], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadTemplateSiswa() {
+      const headers = [
+        "no_buku_induk", "nisn", "nik", "nama_lengkap", "jenis_kelamin",
+        "tempat_lahir", "tanggal_lahir", "rombel_saat_ini", "status_siswa",
+        "asal_sekolah", "tanggal_diterima", "nama_ayah", "nama_ibu", "no_hp_ortu", "alamat_siswa"
+      ];
+      const contoh = [
+        "002", "0134567891", "3207011234560002", "Siti Rahmawati", "P",
+        "Ciamis", "2013-08-17", "VII A", "Aktif",
+        "SDN 1 Ciamis", "2026-07-13", "Ahmad Fauzi", "Nurhayati", "081234567890",
+        "Jl. Panyingkiran, Kec. Ciamis, Kab. Ciamis"
+      ];
+      triggerDownloadFile("template_siswa_buku_induk.csv", [
+        headers.join(","),
+        contoh.map(v => `"${v}"`).join(",")
+      ].join("\n"));
+    }
+
+    function downloadTemplateNilai() {
+      const baseCols = [
+        "nisn", "tahun_pelajaran", "semester", "tingkat", "rombel",
+        "sakit", "izin", "alpa", "catatan_p5_p2ra", "keputusan_semester"
+      ];
+      const headers = [...baseCols, ...MAPEL_LIST];
+      const contoh = [
+        "1234567890", "2026/2027", "Ganjil", "VII", "VII A",
+        "0", "1", "0", "Mandiri dan bernalar kritis dalam proyek P5/P2RA.", "Melanjutkan ke Semester Genap",
+        "88", "90", "87", "86", "91", "85", "84", "86", "87", "85", "88", "89", "87", "88"
+      ];
+      triggerDownloadFile("template_nilai_rdm_buku_induk.csv", [
+        headers.join(","),
+        contoh.map(v => `"${v}"`).join(",")
+      ].join("\n"));
+    }
+
     function exportCSV() {
       if (!allSiswa.length) {
         alert("Tidak ada data untuk diexport.");
@@ -866,7 +1228,7 @@
       const headers = [
         "no_buku_induk", "nisn", "nik", "nama_lengkap", "jenis_kelamin",
         "tempat_lahir", "tanggal_lahir", "rombel_saat_ini", "status_siswa",
-        "asal_sekolah", "nama_ayah", "nama_ibu", "no_hp_ortu", "alamat_siswa"
+        "asal_sekolah", "tanggal_diterima", "nama_ayah", "nama_ibu", "no_hp_ortu", "alamat_siswa"
       ];
       const csvRows = [
         headers.join(","),
@@ -874,13 +1236,7 @@
           headers.map(h => `"${String(row[h] ?? "").replace(/"/g, '""')}"`).join(",")
         )
       ];
-      const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "buku_induk_mtsn1_ciamis.csv";
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerDownloadFile("buku_induk_mtsn1_ciamis.csv", csvRows.join("\n"));
     }
 
     (async () => {
