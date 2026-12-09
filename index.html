@@ -11,23 +11,53 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <!-- Babel Standalone untuk kompilasi JSX langsung di browser -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- SheetJS (XLSX) CDN untuk Import & Export Excel (.xlsx) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <!-- Lucide Icons CDN -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
     @media print {
-      body * { visibility: hidden; }
-      #printable-buku-induk, #printable-buku-induk * { visibility: visible; }
+      @page {
+        size: auto;
+        margin: 10mm 12mm;
+      }
+      html, body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+      #root, .no-print {
+        display: none !important;
+      }
+      #print-portal-root {
+        display: block !important;
+        position: static !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        overflow: visible !important;
+      }
+      #print-modal-inner {
+        max-width: 100% !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
       #printable-buku-induk {
-        position: absolute;
-        left: 0;
-        top: 0;
-        width: 100%;
-        margin: 0;
-        padding: 10mm 12mm;
+        position: static !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
         box-shadow: none !important;
         border: none !important;
+        border-radius: 0 !important;
+        color: #000000 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
       }
-      .no-print { display: none !important; }
     }
   </style>
 </head>
@@ -35,11 +65,11 @@
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState, useMemo, useEffect } = React;
+    const { useState, useMemo, useEffect, useRef } = React;
 
     // Helper Komponen Ikon Lucide untuk Single-File HTML
     const Icon = ({ name, className = "w-4 h-4" }) => {
-      const ref = React.useRef(null);
+      const ref = useRef(null);
       useEffect(() => {
         if (ref.current && window.lucide) {
           ref.current.innerHTML = '';
@@ -54,11 +84,75 @@
     };
 
     // ============================================================================
-    // 0. KONFIGURASI KONEKSI SUPABASE MTsN 1 CIAMIS
+    // 0. KONFIGURASI & ADAPTER REST API SUPABASE MTsN 1 CIAMIS
     // ============================================================================
     const DEFAULT_SUPABASE_CONFIG = {
       projectUrl: 'https://aweyowkphrnjwhausodz.supabase.co',
       anonKey: 'sb_publishable_bsHhUkEuH9-VDvyuk6-aLg_zKTtuFrZ',
+    };
+
+    const supabaseRequest = async (config, endpoint, options = {}) => {
+      const baseUrl = config.projectUrl.replace(/\/+$/, '');
+      const url = `${baseUrl}/rest/v1/${endpoint}`;
+      const isJwt = config.anonKey && config.anonKey.startsWith('eyJ');
+      const headers = {
+        'apikey': config.anonKey,
+        ...(isJwt ? { 'Authorization': `Bearer ${config.anonKey}` } : {}),
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      };
+      const response = await fetch(url, { ...options, headers });
+      if (!response.ok) {
+        let errDetail = response.statusText;
+        try {
+          const errJson = await response.json();
+          errDetail = errJson.message || errJson.hint || JSON.stringify(errJson);
+        } catch {}
+        throw new Error(`HTTP ${response.status}: ${errDetail}`);
+      }
+      if (response.status === 204) return null;
+      const text = await response.text();
+      return text ? JSON.parse(text) : null;
+    };
+
+    const LOCAL_BACKUP_KEY = 'mtsn1_ciamis_buku_induk_backup_v1';
+    const saveLocalBackup = (list) => {
+      try { localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(list)); } catch {}
+    };
+    const loadLocalBackup = () => {
+      try {
+        const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch { return null; }
+    };
+
+    // Konversi Model Aplikasi <-> Baris Tabel Supabase (`buku_induk_cloud`)
+    const studentToDbRow = (s) => ({
+      id: s.id,
+      nis_lokal: s.nisLokal,
+      nisn: s.nisn,
+      nik: s.nik,
+      nama_lengkap: s.namaLengkap,
+      rombel: s.rombelSaatIni,
+      status_siswa: s.statusSiswa || 'Aktif',
+      payload: s,
+      updated_at: new Date().toISOString(),
+    });
+
+    const dbRowToStudent = (row) => {
+      if (row.payload && typeof row.payload === 'object') {
+        return {
+          ...row.payload,
+          id: row.id || row.payload.id,
+          nisLokal: row.nis_lokal || row.payload.nisLokal,
+          nisn: row.nisn || row.payload.nisn,
+          nik: row.nik || row.payload.nik,
+          namaLengkap: row.nama_lengkap || row.payload.namaLengkap,
+          rombelSaatIni: row.rombel || row.payload.rombelSaatIni,
+          statusSiswa: row.status_siswa || row.payload.statusSiswa || 'Aktif',
+        };
+      }
+      return null;
     };
 
     // ============================================================================
@@ -73,14 +167,14 @@
     ];
 
     const DELAPAN_DIMENSI_LULUSAN = [
-      { id: 'd1', label: 'Keimanan & Ketakwaan terhadap Tuhan YME' },
-      { id: 'd2', label: 'Kewargaan' },
-      { id: 'd3', label: 'Penalaran Kritis' },
-      { id: 'd4', label: 'Kreativitas' },
-      { id: 'd5', label: 'Kolaborasi' },
-      { id: 'd6', label: 'Kemandirian' },
-      { id: 'd7', label: 'Kesehatan' },
-      { id: 'd8', label: 'Komunikasi' },
+      { id: 'd1', label: 'Keimanan & Ketakwaan terhadap Tuhan YME', short: 'DIM_IMTAK' },
+      { id: 'd2', label: 'Kewargaan', short: 'DIM_KEWARGAAN' },
+      { id: 'd3', label: 'Penalaran Kritis', short: 'DIM_KRITIS' },
+      { id: 'd4', label: 'Kreativitas', short: 'DIM_KREATIVITAS' },
+      { id: 'd5', label: 'Kolaborasi', short: 'DIM_KOLABORASI' },
+      { id: 'd6', label: 'Kemandirian', short: 'DIM_KEMANDIRIAN' },
+      { id: 'd7', label: 'Kesehatan', short: 'DIM_KESEHATAN' },
+      { id: 'd8', label: 'Komunikasi', short: 'DIM_KOMUNIKASI' },
     ];
 
     const SKALA_KOKURIKULER = {
@@ -106,8 +200,8 @@
       { kode: 'INF', nama: 'Informatika', kelompok: 'Wajib - Umum' },
       { kode: 'SNI', nama: 'Seni dan Prakarya', kelompok: 'Wajib - Umum' },
       { kode: 'KKA', nama: 'Koding dan Kecerdasan Artifisial (KA)', kelompok: 'Pilihan (KMA 1503/2025)' },
-      { kode: 'ML-SU', nama: 'Bahasa Sunda', kelompok: 'Muatan Lokal' },
-      { kode: 'ML-TH', nama: 'Tahfidzul Qur’an & Kekhasan Madrasah', kelompok: 'Muatan Lokal' },
+      { kode: 'ML_SU', nama: 'Bahasa Sunda', kelompok: 'Muatan Lokal' },
+      { kode: 'ML_TH', nama: 'Tahfidzul Qur’an & Kekhasan Madrasah', kelompok: 'Muatan Lokal' },
     ];
 
     const ROLES_CONFIG = {
@@ -118,8 +212,14 @@
       viewer: { label: 'Auditor / Pengawas', canEdit: false, canApprove: false },
     };
 
+    const DAFTAR_ROMBEL = [
+      'VII-A', 'VII-B', 'VII-C', 'VII-D', 'VII-E', 'VII-F', 'VII-G',
+      'VIII-A', 'VIII-B', 'VIII-C', 'VIII-D', 'VIII-E', 'VIII-F', 'VIII-G',
+      'IX-A', 'IX-B', 'IX-C', 'IX-D', 'IX-E', 'IX-F', 'IX-G',
+    ];
+
     // ============================================================================
-    // 2. DATA SAMPLE MTsN 1 CIAMIS
+    // 2. DATA CONTOH AWAL (FALLBACK JIKA TABEL SUPABASE BELUM DIBUAT)
     // ============================================================================
     const INITIAL_STUDENTS = [
       {
@@ -134,13 +234,10 @@
         tempatLahir: 'Ciamis',
         tanggalLahir: '2012-05-15',
         agama: 'Islam',
-        anakKe: 1,
-        jumlahSaudara: 2,
         golonganDarah: 'O',
         tinggiBadan: 154,
         beratBadan: 45,
-        riwayatPenyakit: 'Tidak ada',
-        kebutuhanKhusus: 'Tidak Ada',
+        fotoUrl: '',
         rombelSaatIni: 'VIII-A',
         tingkat: 'VIII',
         tahunMasuk: '2024/2025',
@@ -148,24 +245,20 @@
         sinkronRDM: true,
         sinkronEMIS: true,
         alamat: {
-          jalan: 'Jl. Jenderal Sudirman No. 142',
+          jalan: 'Jl. Panyingkiran No. 142',
           rt: '003',
           rw: '005',
-          dusunKelurahan: 'Ciamis',
+          dusunKelurahan: 'Panyingkiran',
           kecamatan: 'Ciamis',
           kabKota: 'Kabupaten Ciamis',
-          provinsi: 'Jawa Barat',
-          kodePos: '46211',
-          jarakKeMadrasah: '2.4 km',
-          transportasi: 'Sepeda / Diantar Orang Tua',
+          kodePos: '46251',
         },
         orangTua: {
-          ayah: { nama: 'H. Ahmad Fauzi, S.Ag.', nik: '3207011204820001', pendidikan: 'S1', pekerjaan: 'PNS / Penyuluh Agama', penghasilan: 'Rp 5.000.000 - Rp 7.500.000', noHp: '081323459812', statusHidup: 'Hidup' },
-          ibu: { nama: 'Hj. Siti Aminah, S.Pd.', nik: '3207015809850004', pendidikan: 'S1', pekerjaan: 'Guru Madrasah', penghasilan: 'Rp 3.000.000 - Rp 5.000.000', noHp: '081323459813', statusHidup: 'Hidup' },
-          wali: { nama: '-', nik: '-', hubungan: '-', pekerjaan: '-', noHp: '-' },
+          ayah: { nama: 'H. Ahmad Fauzi, S.Ag.', pekerjaan: 'PNS / Penyuluh Agama', noHp: '081323459812' },
+          ibu: { nama: 'Hj. Siti Aminah, S.Pd.', pekerjaan: 'Guru Madrasah', noHp: '081323459813' },
         },
-        kesejahteraan: { noKIP: '-', noPKH: '-', noKKS: '-', statusSosial: 'Reguler', riwayatBantuan: 'Beasiswa Prestasi Tahfidz Komite Madrasah 2025' },
-        pendidikanAwal: { asalSekolah: 'MIN 1 Ciamis', npsnAsal: '60708412', noSeriIjazah: 'MI-24 01029384', tanggalDiterima: '2024-07-15', kelasDiterima: 'VII-A', nilaiRataMasuk: 89.5 },
+        kesejahteraan: { noKIP: '-', statusSosial: 'Reguler' },
+        pendidikanAwal: { asalSekolah: 'MIN 1 Ciamis', npsnAsal: '60708412', noSeriIjazah: 'MI-24 01029384' },
         berkasDigital: { pasFoto: true, kartuKeluarga: true, aktaKelahiran: true, ijazahSebelumnya: true, kartuKIP: false, skMutasiIjazahMTs: false },
         akademikSemester: {
           1: {
@@ -189,165 +282,236 @@
               INF: { angka: 94, deskripsi: 'Sangat menguasai berpikir komputasional dan literasi digital aman.' },
               SNI: { angka: 88, deskripsi: 'Kreatif dalam karya seni rupa ragam hias khas Priangan Timur.' },
               KKA: { angka: 95, deskripsi: 'Sangat unggul dalam pemrograman visual blok dan etika dasar Kecerdasan Artifisial.' },
-              'ML-SU': { angka: 89, deskripsi: 'Mampu menggunakan undak-usuk basa Sunda lemes dina paguneman sapopoe.' },
-              'ML-TH': { angka: 94, deskripsi: 'Hafalan mencapai Juz 30 dan Juz 29 mutqin.' },
+              ML_SU: { angka: 89, deskripsi: 'Mampu menggunakan undak-usuk basa Sunda lemes dina paguneman sapopoe.' },
+              ML_TH: { angka: 94, deskripsi: 'Hafalan mencapai Juz 30 dan Juz 29 mutqin.' },
             },
             kokurikuler: {
               temaKegiatan: 'Gerakan 7 KAIH & KKBC: Ekoteologi "Madrasahku Surgaku, Bumiku Amanahku"',
-              bentukKegiatan: 'Kegiatan Kolaboratif Berbasis Cinta (KKBC)',
+              bentukKegiatan: 'Kegiatan Kolaboratif Berbasis Cinta (KKBC) & Lintas Disiplin',
               pancaCinta: [
-                { aspek: 'Cinta Allah Swt. dan Rasul-Nya', predikat: 'SB', catatan: 'Membiasakan salat Dhuha dan menjaga kebersihan.' },
-                { aspek: 'Cinta Lingkungan', predikat: 'SB', catatan: 'Memelopori bank sampah organik di MTsN 1 Ciamis.' },
+                { aspek: 'Cinta Allah Swt. dan Rasul-Nya', predikat: 'SB', catatan: 'Membiasakan salat Dhuha dan menjaga kebersihan sebagai bagian dari iman.' },
+                { aspek: 'Cinta Ilmu', predikat: 'BSH', catatan: 'Melakukan riset sederhana dampak mikroplastik dengan rasa ingin tahu tinggi.' },
+                { aspek: 'Cinta Lingkungan', predikat: 'SB', catatan: 'Memelopori bank sampah organik dan biopori di lingkungan MTsN 1 Ciamis.' },
+                { aspek: 'Cinta Diri dan Sesama Manusia', predikat: 'BSH', catatan: 'Aktif membantu teman sebaya dalam kegiatan kelompok.' },
+                { aspek: 'Cinta Tanah Air', predikat: 'SB', catatan: 'Menjaga kerukunan dan kedisiplinan upacara bendera.' },
               ],
-              delapanDimensi: [
-                { dimensi: 'Keimanan & Ketakwaan terhadap Tuhan YME', predikat: 'SB' },
-                { dimensi: 'Penalaran Kritis', predikat: 'SB' },
-                { dimensi: 'Kolaborasi', predikat: 'BSH' },
-              ],
+              delapanDimensi: DELAPAN_DIMENSI_LULUSAN.map((d) => ({ dimensi: d.label, predikat: 'SB' })),
               narasiUmum: 'Ananda Alif menunjukkan perkembangan Sangat Berkembang (SB) dalam menginternalisasi nilai Cinta Lingkungan dan Cinta Allah Swt.',
             },
-            ekstrakurikuler: [
-              { nama: 'Pramuka Gugus Depan MTsN 1 Ciamis', predikat: 'Sangat Baik', keterangan: 'Aktif sebagai pemimpin regu.' },
-              { nama: 'Klub Robotika & Koding Madrasah', predikat: 'Sangat Baik', keterangan: 'Merancang prototipe tempat sampah pintar.' },
-            ],
             absensi: { sakit: 1, izin: 0, alpha: 0 },
-            catatanWaliKelas: 'Pertahankan semangat belajar mendalam dan ketekunan dalam tahfidz.',
+            catatanWaliKelas: 'Pertahankan semangat belajar mendalam, akhlakul karimah, dan ketekunan dalam tahfidz.',
           },
         },
-        prestasi: [
-          { id: 'pr-1', tahun: '2025', tingkat: 'Kabupaten Ciamis', kategori: 'Akademik / Sains', namaLomba: 'Olimpiade Madrasah Indonesia (OMI) IPA Terintegrasi', peringkat: 'Juara 1', penyelenggara: 'Kemenag Kab. Ciamis' },
-        ],
-        mutasiKeluar: null,
-      },
-      {
-        id: 'std-002',
-        nisLokal: '242507014',
-        nisn: '0129384756',
-        nik: '3207026108120001',
-        noKK: '3207021503090008',
-        noAkta: '3207-LU-02092012-0119',
-        namaLengkap: 'Nayla Azzahra Putri',
-        jenisKelamin: 'P',
-        tempatLahir: 'Tasikmalaya',
-        tanggalLahir: '2012-08-21',
-        agama: 'Islam',
-        anakKe: 2,
-        jumlahSaudara: 3,
-        golonganDarah: 'A',
-        tinggiBadan: 151,
-        beratBadan: 42,
-        riwayatPenyakit: 'Asma ringan (terkontrol)',
-        kebutuhanKhusus: 'Tidak Ada',
-        rombelSaatIni: 'VIII-B',
-        tingkat: 'VIII',
-        tahunMasuk: '2024/2025',
-        statusSiswa: 'Aktif',
-        sinkronRDM: true,
-        sinkronEMIS: true,
-        alamat: {
-          jalan: 'Dusun Sukamaju RT 02 RW 04',
-          rt: '002',
-          rw: '004',
-          dusunKelurahan: 'Imbanagara',
-          kecamatan: 'Ciamis',
-          kabKota: 'Kabupaten Ciamis',
-          provinsi: 'Jawa Barat',
-          kodePos: '46219',
-          jarakKeMadrasah: '4.1 km',
-          transportasi: 'Angkutan Umum',
-        },
-        orangTua: {
-          ayah: { nama: 'Dedi Kurniawan', nik: '3207020506800002', pendidikan: 'SMA/MA', pekerjaan: 'Wiraswasta', penghasilan: 'Rp 2.000.000 - Rp 3.000.000', noHp: '085223987410', statusHidup: 'Hidup' },
-          ibu: { nama: 'Rina Marlina', nik: '3207024411830005', pendidikan: 'SMP/MTs', pekerjaan: 'Mengurus Rumah Tangga', penghasilan: 'Tidak Berpenghasilan', noHp: '085223987411', statusHidup: 'Hidup' },
-          wali: { nama: '-', nik: '-', hubungan: '-', pekerjaan: '-', noHp: '-' },
-        },
-        kesejahteraan: { noKIP: 'KIP-3207-992817', noPKH: '3207028839201', noKKS: 'KKS-882716', statusSosial: 'Penerima PIP Kemenag', riwayatBantuan: 'Program Indonesia Pintar (PIP) 2025' },
-        pendidikanAwal: { asalSekolah: 'MIS Al-Hidayah Imbanagara', npsnAsal: '60708435', noSeriIjazah: 'MI-24 01029912', tanggalDiterima: '2024-07-15', kelasDiterima: 'VII-B', nilaiRataMasuk: 87.2 },
-        berkasDigital: { pasFoto: true, kartuKeluarga: true, aktaKelahiran: true, ijazahSebelumnya: true, kartuKIP: true, skMutasiIjazahMTs: false },
-        akademikSemester: {
-          1: {
-            tahunAjaran: '2024/2025',
-            semester: '1 (Ganjil)',
-            kelas: 'VII-B',
-            waliKelas: 'Ust. Ridwan Kamiludin, S.Pd.I.',
-            nilaiMapel: {
-              QH: { angka: 91, deskripsi: 'Bacaan Al-Qur’an sangat fasih dan tartil.' },
-              AA: { angka: 92, deskripsi: 'Sangat santun dan menjadi teladan akhlak di kelas.' },
-              FK: { angka: 88, deskripsi: 'Memahami bab bersuci dan salat fardu dengan baik.' },
-              SKI: { angka: 87, deskripsi: 'Mampu menceritakan kembali sejarah hijrah Nabi ke Madinah.' },
-              BAR: { angka: 90, deskripsi: 'Kosakata bahasa Arab sangat kaya.' },
-              PP: { angka: 89, deskripsi: 'Disiplin menaati tata tertib madrasah.' },
-              IND: { angka: 93, deskripsi: 'Sangat berbakat dalam menulis puisi.' },
-              MTK: { angka: 85, deskripsi: 'Baik dalam pemahaman konsep pecahan.' },
-              IPA: { angka: 87, deskripsi: 'Teliti dalam praktikum pengukuran.' },
-              IPS: { angka: 89, deskripsi: 'Aktif berdiskusi tentang lingkungan sosial.' },
-              ING: { angka: 90, deskripsi: 'Pelafalan bahasa Inggris jelas.' },
-              PJOK: { angka: 86, deskripsi: 'Mengikuti aktivitas kebugaran dengan baik.' },
-              INF: { angka: 88, deskripsi: 'Terampil menggunakan aplikasi presentasi.' },
-              SNI: { angka: 92, deskripsi: 'Sangat halus dalam seni kaligrafi Islam.' },
-              KKA: { angka: 89, deskripsi: 'Memahami logika algoritma dasar.' },
-              'ML-SU': { angka: 91, deskripsi: 'Fasih ngadongeng dina basa Sunda.' },
-              'ML-TH': { angka: 93, deskripsi: 'Hafalan Juz 30 lancar.' },
-            },
-            kokurikuler: {
-              temaKegiatan: 'Gerakan 7 KAIH & KKBC: Ekoteologi Madrasah',
-              bentukKegiatan: 'Kegiatan Kolaboratif Berbasis Cinta (KKBC)',
-              pancaCinta: [
-                { aspek: 'Cinta Allah Swt. dan Rasul-Nya', predikat: 'SB', catatan: 'Istiqamah berzikir dan menjaga adab islami.' },
-                { aspek: 'Cinta Diri dan Sesama Manusia', predikat: 'SB', catatan: 'Sangat peduli membantu teman belajar.' },
-              ],
-              delapanDimensi: [
-                { dimensi: 'Keimanan & Ketakwaan terhadap Tuhan YME', predikat: 'SB' },
-                { dimensi: 'Komunikasi', predikat: 'SB' },
-              ],
-              narasiUmum: 'Ananda Nayla memiliki kepekaan empati dan kemampuan komunikasi yang Sangat Berkembang (SB).',
-            },
-            ekstrakurikuler: [
-              { nama: 'Palang Merah Remaja (PMR)', predikat: 'Sangat Baik', keterangan: 'Sigap dalam tugas P3K upacara.' },
-            ],
-            absensi: { sakit: 2, izin: 1, alpha: 0 },
-            catatanWaliKelas: 'Siswi yang santun, tekun, dan berbakat seni kaligrafi.',
-          },
-        },
-        prestasi: [
-          { id: 'pr-3', tahun: '2025', tingkat: 'Kabupaten Ciamis', kategori: 'Seni & Keagamaan', namaLomba: 'MTQ Pelajar Cabang Khattil Qur’an', peringkat: 'Juara 2', penyelenggara: 'LPTQ Kab. Ciamis' },
-        ],
+        prestasi: [],
         mutasiKeluar: null,
       },
     ];
 
     const INITIAL_AUDIT_LOGS = [
-      { id: 'log-1', waktu: '2026-12-04 07:45:12', user: 'Operator TU (Ahmad Zaelani)', aksi: 'SINKRONISASI RDM', target: '242507001 - Muhammad Alif Al-Fatih', detail: 'Sinkronisasi nilai Kokurikuler KMA 1503/2025 berhasil.' },
-      { id: 'log-2', waktu: '2026-12-03 14:20:05', user: 'Kepala Madrasah (Dr. H. Endang Solihin)', aksi: 'APPROVAL BUKU INDUK', target: 'MTsN 1 Ciamis', detail: 'Pengesahan arsip digital Buku Induk TA 2026/2027.' },
+      { id: 'log-1', waktu: '2026-12-04 07:45:12', user: 'Super Admin (Operator/TU)', aksi: 'INISIALISASI CLOUD', target: 'Supabase MTsN 1 Ciamis', detail: 'Menghubungkan aplikasi ke https://aweyowkphrnjwhausodz.supabase.co' },
     ];
 
+    const createEmptySemesterRecord = (semKe, kelasDefault) => ({
+      tahunAjaran: '2026/2027',
+      semester: semKe % 2 === 1 ? `${semKe} (Ganjil)` : `${semKe} (Genap)`,
+      kelas: kelasDefault,
+      waliKelas: `Wali Kelas ${kelasDefault}`,
+      nilaiMapel: Object.fromEntries(
+        STRUKTUR_MAPEL_KMA_1503.map((m) => [m.kode, { angka: 0, deskripsi: '' }])
+      ),
+      kokurikuler: {
+        temaKegiatan: 'Gerakan 7 KAIH & KKBC: Ekoteologi Madrasah',
+        bentukKegiatan: 'Kegiatan Kolaboratif Berbasis Cinta (KKBC)',
+        pancaCinta: PANCA_CINTA_ITEMS.map((pc) => ({ aspek: pc.label, predikat: 'BSH', catatan: '' })),
+        delapanDimensi: DELAPAN_DIMENSI_LULUSAN.map((d) => ({ dimensi: d.label, predikat: 'BSH' })),
+        narasiUmum: '',
+      },
+      absensi: { sakit: 0, izin: 0, alpha: 0 },
+      catatanWaliKelas: '',
+    });
+
     // ============================================================================
-    // 3. KOMPONEN QR CODE VERIFIKASI KEASLIAN DOKUMEN
+    // 3. HELPER EXCEL (SHEETJS / XLSX)
     // ============================================================================
+    const downloadBiodataExcelTemplate = () => {
+      if (!window.XLSX) return alert('Pustaka Excel sedang dimuat, coba sesaat lagi.');
+      const biodataSample = [
+        {
+          NIS_LOKAL: '262707201',
+          NISN: '0134567890',
+          NIK: '3207011205130001',
+          NAMA_LENGKAP: 'Ahmad Zaki Al-Ghifari',
+          JK: 'L',
+          TEMPAT_LAHIR: 'Ciamis',
+          TANGGAL_LAHIR: '2013-05-12',
+          ROMBEL: 'VII-A',
+          ASAL_SEKOLAH: 'MIN 1 Ciamis',
+          NAMA_AYAH: 'H. Dedi Mulyadi',
+          NAMA_IBU: 'Hj. Rina Marlina',
+          NO_HP_ORTU: '081234567890',
+          ALAMAT: 'Jl. Panyingkiran No. 12 Ciamis',
+        },
+      ];
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(biodataSample), 'IMPOR_BIODATA_SISWA');
+      window.XLSX.writeFile(wb, 'Template_Impor_Biodata_Siswa_MTsN1Ciamis.xlsx');
+    };
+
+    const downloadExcelTemplate = (studentsList) => {
+      if (!window.XLSX) return alert('Pustaka Excel sedang dimuat, coba sesaat lagi.');
+      const nilaiSampleRows = (studentsList.length > 0 ? studentsList : INITIAL_STUDENTS).map((s) => {
+        const row = {
+          NIS_LOKAL: s.nisLokal,
+          NISN: s.nisn,
+          NAMA_SISWA: s.namaLengkap,
+          KELAS_ROMBEL: s.rombelSaatIni,
+          SEMESTER: 2,
+          TAHUN_AJARAN: '2026/2027',
+          WALI_KELAS: `Wali Kelas ${s.rombelSaatIni}`,
+        };
+        STRUKTUR_MAPEL_KMA_1503.forEach((m) => { row[`NILAI_${m.kode}`] = 90; });
+        row.TEMA_KOKURIKULER = 'Gerakan 7 KAIH & KKBC: Ekoteologi Madrasah';
+        row.PC_ALLAH_RASUL = 'SB';
+        row.PC_ILMU = 'BSH';
+        row.PC_LINGKUNGAN = 'SB';
+        row.PC_DIRI_SESAMA = 'BSH';
+        row.PC_TANAH_AIR = 'SB';
+        DELAPAN_DIMENSI_LULUSAN.forEach((d) => { row[d.short] = 'BSH'; });
+        row.NARASI_KOKURIKULER = 'Berkembang sesuai harapan dalam mengamalkan nilai Panca Cinta.';
+        row.SAKIT = 0; row.IZIN = 0; row.ALPHA = 0;
+        row.CATATAN_WALI_KELAS = 'Pertahankan prestasi belajar.';
+        return row;
+      });
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(nilaiSampleRows), 'IMPOR_NILAI_KMA1503');
+      window.XLSX.writeFile(wb, 'Template_Impor_Nilai_KMA1503_MTsN1Ciamis.xlsx');
+    };
+
+    const exportToEMISExcel = (studentsList) => {
+      if (!window.XLSX) return;
+      const emisRows = studentsList.map((s, idx) => ({
+        NO: idx + 1,
+        NIS_LOKAL: s.nisLokal,
+        NISN: s.nisn,
+        NIK: s.nik,
+        NAMA_LENGKAP: s.namaLengkap,
+        JK: s.jenisKelamin,
+        TEMPAT_LAHIR: s.tempatLahir,
+        TANGGAL_LAHIR: s.tanggalLahir,
+        ROMBEL: s.rombelSaatIni,
+        ASAL_SEKOLAH: s.pendidikanAwal?.asalSekolah || '',
+        NAMA_AYAH: s.orangTua?.ayah?.nama || '',
+        NAMA_IBU: s.orangTua?.ibu?.nama || '',
+      }));
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(emisRows), 'DATA_SISWA_EMIS_4');
+      window.XLSX.writeFile(wb, `Export_EMIS4_MTsN1Ciamis_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    };
+
+    // ============================================================================
+    // 4. QR CODE & LEMBAR CETAK BUKU INDUK
+    // ============================================================================
+    // Komponen SVG Lambang Resmi Kementerian Agama RI (Ikhlas Beramal) untuk Kop Cetak
+    const KemenagLogoSVG = ({ className = "w-16 h-16" }) => (
+      <svg viewBox="0 0 220 200" className={className} xmlns="http://www.w3.org/2000/svg" aria-label="Logo Kementerian Agama RI">
+        {/* Perisai Segi Lima Khas Kemenag */}
+        <polygon
+          points="110,8 210,76 172,190 48,190 10,76"
+          fill="#0b6623"
+          stroke="#facc15"
+          strokeWidth="9"
+          strokeLinejoin="round"
+        />
+        <polygon
+          points="110,14 203,78 167,184 53,184 17,78"
+          fill="none"
+          stroke="#1e293b"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        {/* Bintang Emas Bersudut Lima di Puncak */}
+        <polygon
+          points="110,24 114.5,37 128,37 117,45 121,58 110,50 99,58 103,45 92,37 105.5,37"
+          fill="#facc15"
+          stroke="#ca8a04"
+          strokeWidth="1"
+        />
+        {/* Tangkai Kapas (Kiri) */}
+        <path d="M90,145 C58,125 52,85 82,58" fill="none" stroke="#15803d" strokeWidth="3.5" strokeLinecap="round" />
+        {[
+          [78, 62], [69, 72], [63, 84], [61, 97], [64, 110], [71, 122], [81, 133]
+        ].map(([cx, cy], idx) => (
+          <g key={`kapas-${idx}`}>
+            <circle cx={cx} cy={cy} r="6.5" fill="#ffffff" stroke="#166534" strokeWidth="1.5" />
+            <circle cx={cx - 2} cy={cy - 1} r="3" fill="#f8fafc" />
+          </g>
+        ))}
+        {/* Tangkai Padi Emas (Kanan) */}
+        <path d="M130,145 C162,125 168,85 138,58" fill="none" stroke="#eab308" strokeWidth="3.5" strokeLinecap="round" />
+        {[
+          [141, 61, -35], [148, 70, -20], [153, 81, -5], [155, 93, 10],
+          [154, 105, 25], [150, 117, 40], [143, 128, 55], [134, 137, 70]
+        ].map(([x, y, rot], idx) => (
+          <ellipse
+            key={`padi-${idx}`}
+            cx={x}
+            cy={y}
+            rx="3.5"
+            ry="7.5"
+            transform={`rotate(${rot} ${x} ${y})`}
+            fill="#facc15"
+            stroke="#a16207"
+            strokeWidth="1"
+          />
+        ))}
+        {/* Rehal (Penyangga Kitab Suci) */}
+        <polygon points="84,142 136,114 140,119 88,147" fill="#0f172a" stroke="#ffffff" strokeWidth="1" />
+        <polygon points="136,142 84,114 80,119 132,147" fill="#0f172a" stroke="#ffffff" strokeWidth="1" />
+        {/* Kitab Suci Al-Qur'an Terbuka */}
+        <path d="M76,88 Q93,83 110,91 L110,122 Q93,114 76,119 Z" fill="#facc15" stroke="#854d0e" strokeWidth="1.8" />
+        <path d="M144,88 Q127,83 110,91 L110,122 Q127,114 144,119 Z" fill="#eab308" stroke="#854d0e" strokeWidth="1.8" />
+        <line x1="83" y1="96" x2="103" y2="98" stroke="#854d0e" strokeWidth="1.3" />
+        <line x1="83" y1="103" x2="103" y2="105" stroke="#854d0e" strokeWidth="1.3" />
+        <line x1="83" y1="110" x2="103" y2="112" stroke="#854d0e" strokeWidth="1.3" />
+        <line x1="117" y1="98" x2="137" y2="96" stroke="#854d0e" strokeWidth="1.3" />
+        <line x1="117" y1="105" x2="137" y2="103" stroke="#854d0e" strokeWidth="1.3" />
+        <line x1="117" y1="112" x2="137" y2="110" stroke="#854d0e" strokeWidth="1.3" />
+        {/* Pita Semboyan IKHLAS BERAMAL */}
+        <path
+          d="M52,150 Q110,136 168,150 L163,167 Q110,153 57,167 Z"
+          fill="#ffffff"
+          stroke="#0f172a"
+          strokeWidth="2"
+        />
+        <text
+          x="110"
+          y="157"
+          textAnchor="middle"
+          fill="#0f172a"
+          fontSize="11.5"
+          fontWeight="900"
+          fontFamily="Arial, sans-serif"
+          letterSpacing="0.4"
+        >
+          IKHLAS BERAMAL
+        </text>
+      </svg>
+    );
+
     const VerificationQRCode = ({ value, size = 76 }) => {
       const grid = useMemo(() => {
         let hash = 0;
-        for (let i = 0; i < value.length; i++) {
-          hash = (hash << 5) - hash + value.charCodeAt(i);
-          hash |= 0;
-        }
+        for (let i = 0; i < value.length; i++) { hash = (hash << 5) - hash + value.charCodeAt(i); hash |= 0; }
         const cells = [];
-        const dim = 21;
-        for (let r = 0; r < dim; r++) {
+        for (let r = 0; r < 21; r++) {
           const row = [];
-          for (let c = 0; c < dim; c++) {
-            const isTopLeft = r < 7 && c < 7;
-            const isTopRight = r < 7 && c >= dim - 7;
-            const isBottomLeft = r >= dim - 7 && c < 7;
-            if (isTopLeft || isTopRight || isBottomLeft) {
-              const lr = isBottomLeft ? r - (dim - 7) : r;
-              const lc = isTopRight ? c - (dim - 7) : c;
-              const border = lr === 0 || lr === 6 || lc === 0 || lc === 6;
-              const center = lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4;
-              row.push(border || center ? 1 : 0);
+          for (let c = 0; c < 21; c++) {
+            const tl = r < 7 && c < 7, tr = r < 7 && c >= 14, bl = r >= 14 && c < 7;
+            if (tl || tr || bl) {
+              const lr = bl ? r - 14 : r, lc = tr ? c - 14 : c;
+              row.push((lr === 0 || lr === 6 || lc === 0 || lc === 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4)) ? 1 : 0);
             } else {
-              const seed = Math.abs(Math.sin(hash + r * 31 + c * 17));
-              row.push(seed > 0.48 ? 1 : 0);
+              row.push(Math.abs(Math.sin(hash + r * 31 + c * 17)) > 0.48 ? 1 : 0);
             }
           }
           cells.push(row);
@@ -359,123 +523,124 @@
         <div className="inline-flex flex-col items-center p-1.5 bg-white border border-slate-300 rounded">
           <svg width={size} height={size} viewBox="0 0 21 21" className="block">
             <rect width="21" height="21" fill="#ffffff" />
-            {grid.map((row, rIdx) =>
-              row.map((cell, cIdx) =>
-                cell === 1 ? <rect key={`${rIdx}-${cIdx}`} x={cIdx} y={rIdx} width="1" height="1" fill="#0f172a" /> : null
-              )
-            )}
+            {grid.map((row, r) => row.map((cell, c) => cell === 1 ? <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="#0f172a" /> : null))}
           </svg>
           <span className="text-[8px] font-mono text-slate-600 mt-1">VERIFIKASI-KEMENAG</span>
         </div>
       );
     };
 
-    // ============================================================================
-    // 4. LEMBAR CETAK BUKU INDUK FISIK
-    // ============================================================================
     const BukuIndukPrintSheet = ({ student, onClose }) => {
-      const semData = Object.values(student.akademikSemester)[0];
+      const availableSems = Object.keys(student.akademikSemester || {}).map(Number);
+      const [selectedSem, setSelectedSem] = useState(availableSems[0] || 1);
+      const semData = student.akademikSemester?.[selectedSem];
       const docHash = `MTsN1CMS-${student.nisLokal}-${student.nisn}-KMA1503`;
 
-      return (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto flex justify-center p-3 sm:p-6 print:p-0 print:bg-white print:static">
-          <div className="w-full max-w-4xl flex flex-col gap-3">
+      const handlePrintCleanWindow = () => {
+        const printEl = document.getElementById('printable-buku-induk');
+        if (!printEl) return window.print();
+        const win = window.open('', '_blank', 'width=900,height=1100');
+        if (!win) {
+          window.print();
+          return;
+        }
+        win.document.write(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Buku Induk - ${student.namaLengkap} (${student.nisLokal})</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <style>
+    @page { margin: 10mm 12mm; }
+    body { background: #fff; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  </style>
+</head>
+<body>
+  <div class="p-2">${printEl.outerHTML}</div>
+  <script>
+    window.onload = function() {
+      setTimeout(function() { window.print(); }, 450);
+    };
+  <\/script>
+</body>
+</html>`);
+        win.document.close();
+      };
+
+      const modalMarkup = (
+        <div id="print-portal-root" className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto flex justify-center p-2 sm:p-6">
+          <div id="print-modal-inner" className="w-full max-w-4xl flex flex-col gap-3">
             <div className="no-print bg-emerald-900 text-white px-4 py-3 rounded-xl shadow-lg flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Icon name="printer" className="w-5 h-5 text-amber-400" />
                 <div>
                   <h3 className="font-semibold text-sm">Pratinjau Lembar Buku Induk Siswa Resmi (F4 / A4)</h3>
-                  <p className="text-xs text-emerald-200">Sesuai KMA No. 1503 Tahun 2025 • Terverifikasi QR Hash</p>
+                  <p className="text-xs text-emerald-200">Sesuai KMA No. 1503 Tahun 2025</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => window.print()}
-                  className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs px-4 py-2 rounded-lg cursor-pointer shadow"
-                >
-                  <Icon name="printer" className="w-4 h-4" /> Cetak / Simpan PDF
-                </button>
-                <button onClick={onClose} className="p-2 bg-emerald-800 hover:bg-emerald-700 rounded-lg text-white cursor-pointer">
-                  <Icon name="x" className="w-4 h-4" />
-                </button>
+                {availableSems.length > 0 && (
+                  <select value={selectedSem} onChange={(e) => setSelectedSem(Number(e.target.value))} className="bg-emerald-800 border border-emerald-600 text-xs rounded-lg px-2.5 py-1.5 text-white">
+                    {availableSems.map((s) => <option key={s} value={s}>Semester {s}</option>)}
+                  </select>
+                )}
+                <button onClick={() => window.print()} className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs px-3.5 py-2 rounded-lg cursor-pointer">Cetak / Simpan PDF</button>
+                <button onClick={handlePrintCleanWindow} className="bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 text-white font-semibold text-xs px-3.5 py-2 rounded-lg cursor-pointer">Tab Cetak Mandiri</button>
+                <button onClick={onClose} className="p-2 bg-emerald-800 rounded-lg text-white cursor-pointer"><Icon name="x" className="w-4 h-4" /></button>
               </div>
             </div>
 
             <div id="printable-buku-induk" className="bg-white text-slate-950 p-6 sm:p-10 rounded-xl shadow-2xl border border-slate-300 font-serif text-[11px] leading-snug">
               <div className="flex items-center justify-between border-b-4 border-double border-slate-900 pb-3 mb-4">
-                <div className="w-16 h-16 flex items-center justify-center border-2 border-emerald-800 rounded-full bg-emerald-50 text-emerald-900 font-sans font-bold text-center text-[9px] p-1">
-                  LOGO<br />KEMENAG<br />RI
+                <div className="w-[74px] h-[74px] flex items-center justify-center shrink-0">
+                  <KemenagLogoSVG className="w-full h-full" />
                 </div>
                 <div className="text-center flex-1 px-3">
                   <div className="font-bold text-xs uppercase">Kementerian Agama Republik Indonesia</div>
                   <div className="font-bold text-xs uppercase">Kantor Kementerian Agama Kabupaten Ciamis</div>
                   <div className="font-extrabold text-base sm:text-lg uppercase text-emerald-950">MADRASAH TSANAWIYAH NEGERI 1 CIAMIS</div>
-                  <div className="text-[10px] font-sans text-slate-700">
-                    Jl. Jenderal Sudirman No. 235 Ciamis 46211 • NSM: 121132070001 • NPSN: 20278412
-                  </div>
+                  <div className="text-[10px] font-sans text-slate-700">Jl. Panyingkiran No. 70 Ciamis 46251 • NSM: 121132070001 • NPSN: 20278600</div>
                 </div>
-                <div className="w-[72px] h-[96px] border border-slate-800 flex flex-col items-center justify-center bg-slate-50 text-center p-1 shrink-0">
-                  <span className="text-[8px] font-sans text-slate-500">PAS FOTO<br />3 x 4 cm</span>
+                <div className="w-[72px] h-[96px] border border-slate-800 flex flex-col items-center justify-center bg-slate-50 text-center overflow-hidden shrink-0">
+                  {student.fotoUrl ? <img src={student.fotoUrl} alt={student.namaLengkap} className="w-full h-full object-cover" /> : <span className="text-[8px] font-sans text-slate-500">PAS FOTO<br />3 x 4 cm</span>}
                 </div>
               </div>
 
               <div className="text-center mb-4">
-                <h1 className="font-bold text-sm uppercase underline tracking-wider">LEMBAR BUKU INDUK REGISTER PESERTA DIDIK</h1>
-                <p className="text-[10px] font-sans text-slate-600">Acuan Regulasi: Keputusan Menteri Agama (KMA) Nomor 1503 Tahun 2025</p>
+                <h1 className="font-bold text-sm uppercase underline">LEMBAR BUKU INDUK REGISTER PESERTA DIDIK</h1>
+                <p className="text-[10px] font-sans text-slate-600">Keputusan Menteri Agama (KMA) Nomor 1503 Tahun 2025</p>
               </div>
 
               <table className="w-full border-collapse border border-slate-400 text-[10px] mb-4">
                 <tbody>
-                  <tr>
-                    <td className="border border-slate-400 px-2 py-1 w-1/3 font-semibold bg-slate-50">NIS Lokal / NISN / NIK</td>
-                    <td className="border border-slate-400 px-2 py-1 font-mono font-bold">{student.nisLokal} / {student.nisn} / {student.nik}</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Nama Lengkap Peserta Didik</td>
-                    <td className="border border-slate-400 px-2 py-1 font-bold uppercase">{student.namaLengkap}</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Tempat, Tanggal Lahir & Gender</td>
-                    <td className="border border-slate-400 px-2 py-1">{student.tempatLahir}, {student.tanggalLahir} ({student.jenisKelamin === 'L' ? 'Laki-laki' : 'Perempuan'})</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Alamat Lengkap</td>
-                    <td className="border border-slate-400 px-2 py-1">{student.alamat.jalan}, Kel. {student.alamat.dusunKelurahan}, Kec. {student.alamat.kecamatan}, {student.alamat.kabKota}</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Nama Ayah / Ibu Kandung</td>
-                    <td className="border border-slate-400 px-2 py-1">{student.orangTua.ayah.nama} / {student.orangTua.ibu.nama}</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Asal Sekolah (MI/SD)</td>
-                    <td className="border border-slate-400 px-2 py-1">{student.pendidikanAwal.asalSekolah} (No. Ijazah: {student.pendidikanAwal.noSeriIjazah})</td>
-                  </tr>
+                  <tr><td className="border border-slate-400 px-2 py-1 w-1/3 font-semibold bg-slate-50">Nama Lengkap / NIS Lokal / NISN</td><td className="border border-slate-400 px-2 py-1 font-bold">{student.namaLengkap} ({student.nisLokal} / {student.nisn})</td></tr>
+                  <tr><td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">NIK / Tempat, Tgl Lahir</td><td className="border border-slate-400 px-2 py-1">{student.nik} / {student.tempatLahir}, {student.tanggalLahir}</td></tr>
+                  <tr><td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Alamat Lengkap</td><td className="border border-slate-400 px-2 py-1">{student.alamat?.jalan}, Kec. {student.alamat?.kecamatan}, {student.alamat?.kabKota}</td></tr>
+                  <tr><td className="border border-slate-400 px-2 py-1 font-semibold bg-slate-50">Orang Tua (Ayah / Ibu)</td><td className="border border-slate-400 px-2 py-1">{student.orangTua?.ayah?.nama} / {student.orangTua?.ibu?.nama}</td></tr>
                 </tbody>
               </table>
 
               {semData && (
                 <div className="mb-4">
-                  <h2 className="font-bold bg-emerald-900 text-white px-2 py-1 text-[10px] uppercase font-sans mb-1.5">
-                    Capaian Hasil Belajar KMA 1503/2025 — Kelas {semData.kelas} ({semData.tahunAjaran})
-                  </h2>
+                  <h2 className="font-bold bg-emerald-900 text-white px-2 py-1 text-[10px] uppercase font-sans mb-1.5">Capaian Intrakurikuler — Kelas {semData.kelas} (Semester {semData.semester})</h2>
                   <table className="w-full border-collapse border border-slate-400 text-[9.5px]">
                     <thead>
                       <tr className="bg-slate-100 font-sans">
-                        <th className="border border-slate-400 px-1.5 py-1 w-8">No</th>
+                        <th className="border border-slate-400 px-1.5 py-1 w-8 text-center">No</th>
                         <th className="border border-slate-400 px-2 py-1 text-left w-1/3">Mata Pelajaran</th>
-                        <th className="border border-slate-400 px-1.5 py-1 w-12">Nilai</th>
+                        <th className="border border-slate-400 px-1.5 py-1 w-14 text-center">Nilai</th>
                         <th className="border border-slate-400 px-2 py-1 text-left">Capaian Kompetensi</th>
                       </tr>
                     </thead>
                     <tbody>
                       {STRUKTUR_MAPEL_KMA_1503.map((mapel, idx) => {
-                        const nilaiObj = semData.nilaiMapel[mapel.kode];
+                        const nilaiObj = semData.nilaiMapel?.[mapel.kode];
                         return (
                           <tr key={mapel.kode}>
                             <td className="border border-slate-400 px-1.5 py-0.5 text-center">{idx + 1}</td>
                             <td className="border border-slate-400 px-2 py-0.5 font-medium">{mapel.nama}</td>
-                            <td className="border border-slate-400 px-1.5 py-0.5 text-center font-bold">{nilaiObj ? nilaiObj.angka : '-'}</td>
-                            <td className="border border-slate-400 px-2 py-0.5">{nilaiObj ? nilaiObj.deskripsi : '-'}</td>
+                            <td className="border border-slate-400 px-1.5 py-0.5 text-center font-bold font-mono">{nilaiObj ? nilaiObj.angka : '-'}</td>
+                            <td className="border border-slate-400 px-2 py-0.5">{nilaiObj?.deskripsi || '-'}</td>
                           </tr>
                         );
                       })}
@@ -485,14 +650,7 @@
               )}
 
               <div className="flex items-end justify-between pt-3 border-t border-slate-300">
-                <div className="flex items-center gap-3">
-                  <VerificationQRCode value={docHash} size={68} />
-                  <div className="text-[9px] font-sans text-slate-600">
-                    <div className="font-bold text-slate-800">Arsip Digital Sah MTsN 1 Ciamis</div>
-                    <div>Hash: <span className="font-mono">{docHash}</span></div>
-                    <div>Dicetak: {new Date().toLocaleString('id-ID')} WIB</div>
-                  </div>
-                </div>
+                <VerificationQRCode value={docHash} size={64} />
                 <div className="text-center text-[10px] pr-4">
                   <div>Ciamis, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
                   <div className="font-semibold">Kepala MTsN 1 Ciamis,</div>
@@ -505,56 +663,526 @@
           </div>
         </div>
       );
+
+      return ReactDOM.createPortal(modalMarkup, document.body);
     };
 
     // ============================================================================
-    // 5. APLIKASI UTAMA SISTEM BUKU INDUK SISWA DIGITAL MTsN 1 CIAMIS
+    // 5. DETAIL BUKU INDUK MULTI-TAB (EDIT BIODATA, INPUT NILAI, FOTO)
+    // ============================================================================
+    const StudentDetailView = ({ student, onBack, onPrint, onUpdateStudent, currentRole, addAuditLog }) => {
+      const [tab, setTab] = useState('identitas');
+      const [sem, setSem] = useState(1);
+      const [isEditingBiodata, setIsEditingBiodata] = useState(false);
+      const [draftBiodata, setDraftBiodata] = useState(null);
+      const [isEditingAkademik, setIsEditingAkademik] = useState(false);
+      const [isEditingKokurikuler, setIsEditingKokurikuler] = useState(false);
+      const [draftSemData, setDraftSemData] = useState(null);
+
+      const canEdit = ROLES_CONFIG[currentRole]?.canEdit;
+      const semData = student.akademikSemester?.[sem];
+
+      const handlePhotoUpload = (e, isDraft = false) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const base64Img = reader.result;
+          if (isDraft && draftBiodata) {
+            setDraftBiodata({ ...draftBiodata, fotoUrl: base64Img, berkasDigital: { ...draftBiodata.berkasDigital, pasFoto: true } });
+          } else {
+            const updated = { ...student, fotoUrl: base64Img, berkasDigital: { ...student.berkasDigital, pasFoto: true } };
+            onUpdateStudent(updated);
+            addAuditLog('UNGGAH PAS FOTO', `${student.nisLokal} - ${student.namaLengkap}`, 'Menyimpan pas foto ke Cloud Supabase.');
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+
+      const startEditBiodata = () => {
+        setDraftBiodata(JSON.parse(JSON.stringify(student)));
+        setIsEditingBiodata(true);
+      };
+
+      const saveEditBiodata = (e) => {
+        e.preventDefault();
+        const updated = { ...draftBiodata, tingkat: draftBiodata.rombelSaatIni.split('-')[0] };
+        onUpdateStudent(updated);
+        addAuditLog('UPDATE BIODATA', `${updated.nisLokal} - ${updated.namaLengkap}`, 'Memperbarui biodata siswa di Supabase.');
+        setIsEditingBiodata(false);
+      };
+
+      const startEditAkademik = () => {
+        setDraftSemData(semData ? JSON.parse(JSON.stringify(semData)) : createEmptySemesterRecord(sem, student.rombelSaatIni));
+        setIsEditingAkademik(true);
+      };
+
+      const saveEditAkademik = () => {
+        const updated = { ...student, akademikSemester: { ...student.akademikSemester, [sem]: draftSemData } };
+        onUpdateStudent(updated);
+        addAuditLog('INPUT NILAI AKADEMIK', `${student.nisLokal} - ${student.namaLengkap}`, `Menyimpan nilai Semester ${sem} ke Supabase.`);
+        setIsEditingAkademik(false);
+      };
+
+      const startEditKokurikuler = () => {
+        const base = semData ? JSON.parse(JSON.stringify(semData)) : createEmptySemesterRecord(sem, student.rombelSaatIni);
+        setDraftSemData(base);
+        setIsEditingKokurikuler(true);
+      };
+
+      const saveEditKokurikuler = () => {
+        const updated = { ...student, akademikSemester: { ...student.akademikSemester, [sem]: draftSemData } };
+        onUpdateStudent(updated);
+        addAuditLog('INPUT KOKURIKULER', `${student.nisLokal} - ${student.namaLengkap}`, `Menyimpan penilaian Panca Cinta Semester ${sem} ke Supabase.`);
+        setIsEditingKokurikuler(false);
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <button onClick={onBack} className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg cursor-pointer">
+                <Icon name="chevron-left" className="w-4 h-4" /> Kembali ke Daftar Induk
+              </button>
+              <button onClick={() => onPrint(student)} className="inline-flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow cursor-pointer">
+                <Icon name="printer" className="w-4 h-4 text-amber-300" /> Cetak Lembar Buku Induk
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4">
+              <div className="flex items-center gap-4">
+                <div className="relative group w-16 h-20 rounded-xl border-2 border-emerald-700/30 bg-slate-100 overflow-hidden flex flex-col items-center justify-center shrink-0">
+                  {student.fotoUrl ? (
+                    <img src={student.fotoUrl} alt={student.namaLengkap} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-base font-bold text-emerald-800">{student.namaLengkap.charAt(0)}</span>
+                  )}
+                  {canEdit && (
+                    <label className="absolute inset-0 bg-slate-900/65 text-white opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-[9px] font-bold cursor-pointer transition text-center p-1">
+                      <Icon name="camera" className="w-3.5 h-3.5 mb-0.5 text-amber-300" />
+                      <span>Ganti Foto</span>
+                      <input type="file" accept="image/*" onChange={(e) => handlePhotoUpload(e, false)} className="hidden" />
+                    </label>
+                  )}
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">{student.namaLengkap}</h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    NIS Lokal: <strong className="font-mono">{student.nisLokal}</strong> • NISN: <strong className="font-mono">{student.nisn}</strong> • Rombel: <strong className="text-emerald-700">{student.rombelSaatIni}</strong>
+                  </p>
+                </div>
+              </div>
+              <VerificationQRCode value={`MTsN1CMS-${student.nisLokal}`} size={54} />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-4 mt-4 border-t border-slate-100">
+              {[
+                { id: 'identitas', label: '1. Data Siswa & Orang Tua (Edit)' },
+                { id: 'akademik', label: '2. Akademik KMA 1503/2025 (Input Nilai)' },
+                { id: 'kokurikuler', label: '3. Kokurikuler Panca Cinta' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => { setTab(t.id); setIsEditingBiodata(false); setIsEditingAkademik(false); setIsEditingKokurikuler(false); }}
+                  className={`px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer ${tab === t.id ? 'bg-emerald-700 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-xs">
+            {tab === 'identitas' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <h3 className="font-bold text-sm text-emerald-950">Identitas Pribadi & Orang Tua</h3>
+                  {canEdit && !isEditingBiodata && (
+                    <button onClick={startEditBiodata} className="bg-amber-500 hover:bg-amber-400 text-emerald-950 font-bold px-3.5 py-1.5 rounded-lg cursor-pointer">
+                      Edit Data Siswa
+                    </button>
+                  )}
+                </div>
+
+                {isEditingBiodata && draftBiodata ? (
+                  <form onSubmit={saveEditBiodata} className="bg-amber-50/30 border-2 border-amber-400 rounded-xl p-4 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold mb-1">NIS Lokal *</label>
+                        <input type="text" value={draftBiodata.nisLokal} onChange={(e) => setDraftBiodata({ ...draftBiodata, nisLokal: e.target.value })} className="w-full border rounded-lg px-3 py-1.5 font-mono bg-white" required />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">NISN (10 Digit) *</label>
+                        <input type="text" maxLength="10" value={draftBiodata.nisn} onChange={(e) => setDraftBiodata({ ...draftBiodata, nisn: e.target.value.replace(/\D/g, '') })} className="w-full border rounded-lg px-3 py-1.5 font-mono bg-white" required />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">NIK (16 Digit) *</label>
+                        <input type="text" maxLength="16" value={draftBiodata.nik} onChange={(e) => setDraftBiodata({ ...draftBiodata, nik: e.target.value.replace(/\D/g, '') })} className="w-full border rounded-lg px-3 py-1.5 font-mono bg-white" required />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block font-semibold mb-1">Nama Lengkap *</label>
+                        <input type="text" value={draftBiodata.namaLengkap} onChange={(e) => setDraftBiodata({ ...draftBiodata, namaLengkap: e.target.value })} className="w-full border rounded-lg px-3 py-1.5 bg-white" required />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Rombel *</label>
+                        <select value={draftBiodata.rombelSaatIni} onChange={(e) => setDraftBiodata({ ...draftBiodata, rombelSaatIni: e.target.value })} className="w-full border rounded-lg px-3 py-1.5 bg-white font-semibold">
+                          {DAFTAR_ROMBEL.map((r) => <option key={r} value={r}>Kelas {r}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold mb-1">Nama Ayah</label>
+                        <input type="text" value={draftBiodata.orangTua?.ayah?.nama || ''} onChange={(e) => setDraftBiodata({ ...draftBiodata, orangTua: { ...draftBiodata.orangTua, ayah: { ...draftBiodata.orangTua.ayah, nama: e.target.value } } })} className="w-full border rounded-lg px-3 py-1.5 bg-white" />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Nama Ibu</label>
+                        <input type="text" value={draftBiodata.orangTua?.ibu?.nama || ''} onChange={(e) => setDraftBiodata({ ...draftBiodata, orangTua: { ...draftBiodata.orangTua, ibu: { ...draftBiodata.orangTua.ibu, nama: e.target.value } } })} className="w-full border rounded-lg px-3 py-1.5 bg-white" />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button type="button" onClick={() => setIsEditingBiodata(false)} className="px-4 py-1.5 border rounded-lg bg-white cursor-pointer">Batal</button>
+                      <button type="submit" className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer">Simpan ke Supabase</button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <div><span className="text-slate-500">NIK:</span> <strong className="font-mono">{student.nik}</strong></div>
+                      <div><span className="text-slate-500">Tempat, Tgl Lahir:</span> <strong>{student.tempatLahir}, {student.tanggalLahir}</strong></div>
+                      <div><span className="text-slate-500">Alamat:</span> <strong>{student.alamat?.jalan}, {student.alamat?.kecamatan}</strong></div>
+                      <div><span className="text-slate-500">Asal Sekolah:</span> <strong>{student.pendidikanAwal?.asalSekolah}</strong></div>
+                    </div>
+                    <div className="space-y-2">
+                      <div><span className="text-slate-500">Nama Ayah:</span> <strong>{student.orangTua?.ayah?.nama}</strong></div>
+                      <div><span className="text-slate-500">Nama Ibu:</span> <strong>{student.orangTua?.ibu?.nama}</strong></div>
+                      <div><span className="text-slate-500">No. HP Orang Tua:</span> <strong>{student.orangTua?.ayah?.noHp}</strong></div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'akademik' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-emerald-950">Semester:</span>
+                    {[1, 2, 3, 4, 5, 6].map((s) => (
+                      <button key={s} onClick={() => { setSem(s); setIsEditingAkademik(false); }} className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${sem === s ? 'bg-emerald-700 text-white' : 'bg-white border'}`}>
+                        Sem {s} {student.akademikSemester?.[s] ? '✓' : ''}
+                      </button>
+                    ))}
+                  </div>
+                  {canEdit && !isEditingAkademik && (
+                    <button onClick={startEditAkademik} className="bg-amber-500 hover:bg-amber-400 text-emerald-950 font-bold px-3.5 py-1.5 rounded-lg cursor-pointer">
+                      {semData ? 'Edit Nilai Manual' : `+ Isi Nilai Semester ${sem}`}
+                    </button>
+                  )}
+                </div>
+
+                {isEditingAkademik && draftSemData ? (
+                  <div className="border-2 border-amber-400 rounded-xl p-4 bg-amber-50/30 space-y-4">
+                    <div className="flex justify-between items-center">
+                      <h4 className="font-bold text-sm">Input Nilai Manual — Semester {sem}</h4>
+                      <div className="flex gap-2">
+                        <button onClick={() => setIsEditingAkademik(false)} className="px-3 py-1.5 border rounded-lg bg-white cursor-pointer">Batal</button>
+                        <button onClick={saveEditAkademik} className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer">Simpan ke Supabase</button>
+                      </div>
+                    </div>
+                    <table className="w-full text-left border-collapse bg-white border rounded-xl">
+                      <thead>
+                        <tr className="bg-emerald-900 text-white">
+                          <th className="py-2 px-3">Mata Pelajaran</th>
+                          <th className="py-2 px-3 w-24 text-center">Nilai</th>
+                          <th className="py-2 px-3">Capaian Kompetensi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {STRUKTUR_MAPEL_KMA_1503.map((m) => {
+                          const val = draftSemData.nilaiMapel[m.kode] || { angka: 0, deskripsi: '' };
+                          return (
+                            <tr key={m.kode}>
+                              <td className="py-2 px-3 font-semibold">{m.nama}</td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="number" min="0" max="100" value={val.angka}
+                                  onChange={(e) => setDraftSemData({ ...draftSemData, nilaiMapel: { ...draftSemData.nilaiMapel, [m.kode]: { ...val, angka: Number(e.target.value) } } })}
+                                  className="w-20 border rounded px-2 py-1 text-center font-mono font-bold"
+                                />
+                              </td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="text" value={val.deskripsi}
+                                  onChange={(e) => setDraftSemData({ ...draftSemData, nilaiMapel: { ...draftSemData.nilaiMapel, [m.kode]: { ...val, deskripsi: e.target.value } } })}
+                                  className="w-full border rounded px-2.5 py-1"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : semData ? (
+                  <table className="w-full text-left border-collapse border rounded-xl">
+                    <thead>
+                      <tr className="bg-slate-100 border-b">
+                        <th className="py-2 px-3">No</th>
+                        <th className="py-2 px-3">Mata Pelajaran</th>
+                        <th className="py-2 px-3 text-center">Nilai</th>
+                        <th className="py-2 px-3">Capaian Kompetensi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {STRUKTUR_MAPEL_KMA_1503.map((m, i) => (
+                        <tr key={m.kode}>
+                          <td className="py-2 px-3">{i + 1}</td>
+                          <td className="py-2 px-3 font-semibold">{m.nama}</td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-emerald-800">{semData.nilaiMapel?.[m.kode]?.angka ?? '-'}</td>
+                          <td className="py-2 px-3 text-slate-600">{semData.nilaiMapel?.[m.kode]?.deskripsi || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="text-center py-8 text-slate-500">Belum ada data nilai Semester {sem}. Klik "+ Isi Nilai Semester {sem}" di atas.</div>
+                )}
+              </div>
+            )}
+
+            {tab === 'kokurikuler' && (
+              <div className="space-y-4">
+                <div className="flex justify-between items-center bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
+                  <span className="font-bold text-emerald-950">Penilaian Kokurikuler Semester {sem} (Panca Cinta)</span>
+                  {canEdit && !isEditingKokurikuler && (
+                    <button onClick={startEditKokurikuler} className="bg-amber-500 text-emerald-950 font-bold px-3.5 py-1.5 rounded-lg cursor-pointer">
+                      Edit Kokurikuler
+                    </button>
+                  )}
+                </div>
+                {isEditingKokurikuler && draftSemData ? (
+                  <div className="space-y-3 border-2 border-amber-400 p-4 rounded-xl bg-amber-50/30">
+                    {draftSemData.kokurikuler.pancaCinta.map((pc, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 bg-white p-2.5 rounded border">
+                        <span className="font-bold">{pc.aspek}</span>
+                        <select
+                          value={pc.predikat}
+                          onChange={(e) => {
+                            const next = [...draftSemData.kokurikuler.pancaCinta];
+                            next[idx] = { ...pc, predikat: e.target.value };
+                            setDraftSemData({ ...draftSemData, kokurikuler: { ...draftSemData.kokurikuler, pancaCinta: next } });
+                          }}
+                          className="border rounded px-2 py-1 font-bold"
+                        >
+                          <option value="BB">BB</option><option value="MB">MB</option><option value="BSH">BSH</option><option value="SB">SB</option>
+                        </select>
+                      </div>
+                    ))}
+                    <div className="flex justify-end gap-2">
+                      <button onClick={() => setIsEditingKokurikuler(false)} className="px-3 py-1.5 border rounded bg-white cursor-pointer">Batal</button>
+                      <button onClick={saveEditKokurikuler} className="px-4 py-1.5 bg-emerald-700 text-white rounded font-bold cursor-pointer">Simpan ke Supabase</button>
+                    </div>
+                  </div>
+                ) : semData?.kokurikuler ? (
+                  <div className="space-y-2">
+                    {semData.kokurikuler.pancaCinta.map((pc, i) => (
+                      <div key={i} className="p-3 bg-slate-50 rounded-lg border flex justify-between">
+                        <span className="font-bold">{pc.aspek}</span>
+                        <span className="font-bold text-emerald-800">{pc.predikat}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8 text-slate-500">Belum ada data kokurikuler Semester {sem}.</div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
+    // ============================================================================
+    // 6. APLIKASI UTAMA DENGAN INTEGRASI REAL-TIME SUPABASE REST API
     // ============================================================================
     function App() {
       const [activeMenu, setActiveMenu] = useState('dashboard');
       const [currentRole, setCurrentRole] = useState('super_admin');
-      const [students, setStudents] = useState(INITIAL_STUDENTS);
+      const [students, setStudents] = useState([]);
       const [auditLogs, setAuditLogs] = useState(INITIAL_AUDIT_LOGS);
       const [searchQuery, setSearchQuery] = useState('');
+      const [filterRombel, setFilterRombel] = useState('SEMUA');
       const [selectedStudentId, setSelectedStudentId] = useState(null);
-      const [activeProfileTab, setActiveProfileTab] = useState('identitas');
       const [printStudent, setPrintStudent] = useState(null);
       const [isAddModalOpen, setIsAddModalOpen] = useState(false);
       const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
-      const [supabaseConfig, setSupabaseConfig] = useState(DEFAULT_SUPABASE_CONFIG);
+
+      // State untuk Menu Impor Data Excel
+      const [importType, setImportType] = useState('biodata'); // 'biodata' | 'nilai'
+      const [importPreviewRows, setImportPreviewRows] = useState([]);
+      const [importFileName, setImportFileName] = useState('');
+      const [isImportingExcel, setIsImportingExcel] = useState(false);
+      const excelInputRef = useRef(null);
+
+      // Status Koneksi & Error Supabase
+      const [dbStatus, setDbStatus] = useState({ state: 'connecting', message: 'Menghubungkan ke Supabase...' });
+      const [isSavingCloud, setIsSavingCloud] = useState(false);
+
+      const [supabaseConfig, setSupabaseConfig] = useState(() => {
+        try {
+          const saved = localStorage.getItem('mtsn1_supabase_cfg');
+          return saved ? JSON.parse(saved) : DEFAULT_SUPABASE_CONFIG;
+        } catch {
+          return DEFAULT_SUPABASE_CONFIG;
+        }
+      });
       const [toast, setToast] = useState(null);
 
-      // Form tambah siswa sederhana dengan validasi ketat
-      const [newStd, setNewStd] = useState({ nisLokal: '262707105', nisn: '', nik: '', namaLengkap: '', jenisKelamin: 'L', rombelSaatIni: 'VII-A', asalSekolah: '', namaAyah: '', namaIbu: '' });
-      const [formErr, setFormErr] = useState('');
+      const [newStd, setNewStd] = useState({
+        nisLokal: '262707103',
+        nisn: '',
+        nik: '',
+        namaLengkap: '',
+        jenisKelamin: 'L',
+        tempatLahir: 'Ciamis',
+        tanggalLahir: '2013-02-10',
+        rombelSaatIni: 'VII-A',
+        asalSekolah: '',
+        namaAyah: '',
+        namaIbu: '',
+        hpAyah: '',
+        jalan: '',
+        fotoUrl: '',
+      });
 
       const showToast = (msg) => {
         setToast(msg);
-        setTimeout(() => setToast(null), 3500);
+        setTimeout(() => setToast(null), 4500);
+      };
+
+      const addAuditLog = (aksi, target, detail) => {
+        setAuditLogs((prev) => [
+          { id: `log-${Date.now()}`, waktu: new Date().toLocaleString('sv-SE'), user: ROLES_CONFIG[currentRole].label, aksi, target, detail },
+          ...prev,
+        ]);
+      };
+
+      // 1. MUAT DATA DARI SUPABASE SAAT APLIKASI DIBUKA
+      const loadStudentsFromSupabase = async (cfg = supabaseConfig) => {
+        setDbStatus({ state: 'connecting', message: 'Memuat data dari Supabase...' });
+        try {
+          const rows = await supabaseRequest(cfg, 'buku_induk_cloud?select=*&order=created_at.desc');
+          const parsed = (rows || []).map(dbRowToStudent).filter(Boolean);
+          const localCached = loadLocalBackup();
+          if (parsed.length === 0 && localCached && localCached.length > 0) {
+            setStudents(localCached);
+            setDbStatus({ state: 'connected', message: `Terhubung (Menampilkan ${localCached.length} data lokal)` });
+          } else {
+            setStudents(parsed);
+            if (parsed.length > 0) saveLocalBackup(parsed);
+            setDbStatus({ state: 'connected', message: `Terhubung ke Supabase (${parsed.length} data)` });
+          }
+        } catch (err) {
+          console.error('Supabase Fetch Error:', err);
+          setDbStatus({
+            state: 'error',
+            message: err.message,
+          });
+          // Gunakan cadangan lokal jika ada agar data yang sudah diinput tidak hilang saat refresh
+          const localCached = loadLocalBackup();
+          setStudents(localCached && localCached.length > 0 ? localCached : INITIAL_STUDENTS);
+        }
+      };
+
+      useEffect(() => {
+        loadStudentsFromSupabase(supabaseConfig);
+      }, []);
+
+      // 2. SIMPAN / UPSERT SATU SISWA KE SUPABASE + CADANGAN LOKAL
+      const upsertStudentToSupabase = async (studentObj, nextListIfKnown = null) => {
+        if (nextListIfKnown) saveLocalBackup(nextListIfKnown);
+        setIsSavingCloud(true);
+        try {
+          const row = studentToDbRow(studentObj);
+          const res = await supabaseRequest(supabaseConfig, 'buku_induk_cloud?on_conflict=id', {
+            method: 'POST',
+            headers: {
+              'Prefer': 'resolution=merge-duplicates,return=representation',
+            },
+            body: JSON.stringify(row),
+          });
+          if (!Array.isArray(res) || res.length === 0) {
+            throw new Error('Supabase tidak mengembalikan konfirmasi baris tersimpan. Pastikan kebijakan RLS INSERT/UPDATE aktif.');
+          }
+          setDbStatus({ state: 'connected', message: 'Tersimpan di Cloud Supabase' });
+          return true;
+        } catch (err) {
+          console.error('Supabase Save Error:', err);
+          setDbStatus({ state: 'error', message: err.message });
+          setIsSupabaseModalOpen(true);
+          showToast(`Tersimpan di browser, namun gagal sync Cloud: ${err.message}`);
+          return false;
+        } finally {
+          setIsSavingCloud(false);
+        }
+      };
+
+      // 3. MIGRASI DATA CONTOH KE SUPABASE
+      const seedInitialDataToSupabase = async () => {
+        setIsSavingCloud(true);
+        try {
+          const rows = INITIAL_STUDENTS.map(studentToDbRow);
+          await supabaseRequest(supabaseConfig, 'buku_induk_cloud?on_conflict=id', {
+            method: 'POST',
+            headers: { 'Prefer': 'resolution=merge-duplicates,return=representation' },
+            body: JSON.stringify(rows),
+          });
+          await loadStudentsFromSupabase(supabaseConfig);
+          showToast('Data awal berhasil diunggah ke tabel buku_induk_cloud di Supabase!');
+        } catch (err) {
+          showToast(`Gagal unggah data awal: ${err.message}`);
+        } finally {
+          setIsSavingCloud(false);
+        }
       };
 
       const filteredStudents = useMemo(() => {
-        return students.filter(
-          (s) =>
+        return students.filter((s) => {
+          const matchQuery =
             s.namaLengkap.toLowerCase().includes(searchQuery.toLowerCase()) ||
             s.nisLokal.includes(searchQuery) ||
             s.nisn.includes(searchQuery) ||
-            s.nik.includes(searchQuery)
-        );
-      }, [students, searchQuery]);
+            s.nik.includes(searchQuery);
+          const matchRombel = filterRombel === 'SEMUA' || s.rombelSaatIni === filterRombel;
+          return matchQuery && matchRombel;
+        });
+      }, [students, searchQuery, filterRombel]);
 
       const selectedStudent = useMemo(
         () => students.find((s) => s.id === selectedStudentId) || null,
         [students, selectedStudentId]
       );
 
-      const handleCreateStudent = (e) => {
-        e.preventDefault();
-        if (!/^\d{10}$/.test(newStd.nisn)) return setFormErr('NISN wajib tepat 10 digit angka!');
-        if (!/^\d{16}$/.test(newStd.nik)) return setFormErr('NIK wajib tepat 16 digit angka!');
-        if (students.some((s) => s.nisn === newStd.nisn || s.nik === newStd.nik)) {
-          return setFormErr('NISN atau NIK sudah terdaftar di Buku Induk!');
+      const handleUpdateStudent = async (updated) => {
+        const nextList = students.map((s) => (s.id === updated.id ? updated : s));
+        setStudents(nextList);
+        saveLocalBackup(nextList);
+        const ok = await upsertStudentToSupabase(updated, nextList);
+        if (ok) {
+          showToast('Data berhasil disimpan secara permanen ke Supabase!');
         }
+      };
+
+      const handleCreateStudent = async (e) => {
+        e.preventDefault();
+        if (!/^\d{10}$/.test(newStd.nisn)) return showToast('Gagal: NISN harus tepat 10 digit angka!');
+        if (!/^\d{16}$/.test(newStd.nik)) return showToast('Gagal: NIK harus tepat 16 digit angka!');
+        if (students.some((s) => s.nisn === newStd.nisn)) return showToast('Gagal: NISN sudah terdaftar!');
+        if (students.some((s) => s.nik === newStd.nik)) return showToast('Gagal: NIK sudah terdaftar!');
+
         const created = {
           id: `std-${Date.now()}`,
           nisLokal: newStd.nisLokal,
@@ -564,50 +1192,280 @@
           noAkta: '3207-LU-2026-0099',
           namaLengkap: newStd.namaLengkap,
           jenisKelamin: newStd.jenisKelamin,
-          tempatLahir: 'Ciamis',
-          tanggalLahir: '2013-04-10',
+          tempatLahir: newStd.tempatLahir,
+          tanggalLahir: newStd.tanggalLahir,
           agama: 'Islam',
-          golonganDarah: 'O',
-          tinggiBadan: 150,
-          beratBadan: 42,
-          riwayatPenyakit: 'Tidak ada',
-          kebutuhanKhusus: 'Tidak Ada',
+          fotoUrl: newStd.fotoUrl || '',
           rombelSaatIni: newStd.rombelSaatIni,
           tingkat: newStd.rombelSaatIni.split('-')[0],
           tahunMasuk: '2026/2027',
           statusSiswa: 'Aktif',
           sinkronRDM: false,
-          sinkronEMIS: false,
-          alamat: { jalan: 'Jl. Raya Ciamis', rt: '01', rw: '02', dusunKelurahan: 'Ciamis', kecamatan: 'Ciamis', kabKota: 'Kabupaten Ciamis', provinsi: 'Jawa Barat', kodePos: '46211', jarakKeMadrasah: '2 km', transportasi: 'Sepeda' },
+          sinkronEMIS: true,
+          alamat: { jalan: newStd.jalan || 'Jl. Panyingkiran Ciamis', rt: '001', rw: '001', dusunKelurahan: 'Panyingkiran', kecamatan: 'Ciamis', kabKota: 'Kabupaten Ciamis', kodePos: '46251' },
           orangTua: {
-            ayah: { nama: newStd.namaAyah, nik: '-', pendidikan: 'SMA/MA', pekerjaan: 'Wiraswasta', penghasilan: '-', noHp: '-', statusHidup: 'Hidup' },
-            ibu: { nama: newStd.namaIbu, nik: '-', pendidikan: 'SMA/MA', pekerjaan: 'Ibu Rumah Tangga', penghasilan: '-', noHp: '-', statusHidup: 'Hidup' },
-            wali: { nama: '-', nik: '-', hubungan: '-', pekerjaan: '-', noHp: '-' },
+            ayah: { nama: newStd.namaAyah, pekerjaan: 'Wiraswasta', noHp: newStd.hpAyah || '-' },
+            ibu: { nama: newStd.namaIbu, pekerjaan: 'Ibu Rumah Tangga', noHp: '-' },
           },
-          kesejahteraan: { noKIP: '-', noPKH: '-', noKKS: '-', statusSosial: 'Reguler', riwayatBantuan: '-' },
-          pendidikanAwal: { asalSekolah: newStd.asalSekolah, npsnAsal: '60708400', noSeriIjazah: 'MI-26 0000123', tanggalDiterima: '2026-07-14', kelasDiterima: newStd.rombelSaatIni, nilaiRataMasuk: 88.5 },
-          berkasDigital: { pasFoto: true, kartuKeluarga: true, aktaKelahiran: true, ijazahSebelumnya: true, kartuKIP: false, skMutasiIjazahMTs: false },
-          akademikSemester: INITIAL_STUDENTS[0].akademikSemester,
+          kesejahteraan: { noKIP: '-', statusSosial: 'Reguler' },
+          pendidikanAwal: { asalSekolah: newStd.asalSekolah, npsnAsal: '60708400', noSeriIjazah: '-' },
+          berkasDigital: { pasFoto: Boolean(newStd.fotoUrl), kartuKeluarga: true, aktaKelahiran: true, ijazahSebelumnya: true, kartuKIP: false, skMutasiIjazahMTs: false },
+          akademikSemester: { 1: createEmptySemesterRecord(1, newStd.rombelSaatIni) },
           prestasi: [],
           mutasiKeluar: null,
         };
-        setStudents([created, ...students]);
-        setAuditLogs([{ id: `log-${Date.now()}`, waktu: new Date().toLocaleString('sv-SE'), user: ROLES_CONFIG[currentRole].label, aksi: 'REGISTRASI SISWA', target: `${created.nisLokal} - ${created.namaLengkap}`, detail: 'Menambahkan peserta didik baru ke Buku Induk.' }, ...auditLogs]);
+
+        const nextList = [created, ...students];
+        setStudents(nextList);
+        saveLocalBackup(nextList);
+        const ok = await upsertStudentToSupabase(created, nextList);
+        addAuditLog(ok ? 'SIMPAN KE SUPABASE' : 'SIMPAN LOKAL', `${created.nisLokal} - ${created.namaLengkap}`, 'Data peserta didik baru disimpan.');
         setIsAddModalOpen(false);
-        setFormErr('');
-        showToast(`Siswa ${created.namaLengkap} berhasil ditambahkan ke Buku Induk!`);
+        setNewStd({ ...newStd, nisLokal: `262707${String(students.length + 102).padStart(3, '0')}`, nisn: '', nik: '', namaLengkap: '', fotoUrl: '' });
+        if (ok) {
+          showToast(`Siswa ${created.namaLengkap} berhasil tersimpan permanen di Supabase!`);
+        }
       };
+
+      // 4. HANDLER MEMBACA FILE EXCEL (.xlsx / .xls / .csv)
+      const handleExcelFileUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!window.XLSX) {
+          showToast('Pustaka pembaca Excel belum siap. Muat ulang halaman.');
+          return;
+        }
+        setImportFileName(file.name);
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+          try {
+            const data = new Uint8Array(evt.target.result);
+            const workbook = window.XLSX.read(data, { type: 'array' });
+            const firstSheetName = workbook.SheetNames[0];
+            const worksheet = workbook.Sheets[firstSheetName];
+            const jsonRows = window.XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+            if (jsonRows.length === 0) {
+              showToast('File Excel kosong atau tidak memiliki baris data.');
+              setImportPreviewRows([]);
+              return;
+            }
+            // Deteksi otomatis jenis sheet berdasarkan kolom
+            const firstRow = jsonRows[0];
+            if ('NILAI_QH' in firstRow || 'SEMESTER' in firstRow) {
+              setImportType('nilai');
+            } else {
+              setImportType('biodata');
+            }
+            setImportPreviewRows(jsonRows);
+            showToast(`Berhasil membaca ${jsonRows.length} baris dari ${file.name}. Periksa pratinjau lalu klik Proses Impor.`);
+          } catch (err) {
+            showToast(`Gagal membaca file Excel: ${err.message}`);
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      };
+
+      // 5. PROSES IMPOR MASSAL KE SUPABASE
+      const handleProcessExcelImport = async () => {
+        if (importPreviewRows.length === 0) return;
+        setIsImportingExcel(true);
+        try {
+          let updatedStudentsList = [...students];
+          let affectedStudents = [];
+
+          if (importType === 'biodata') {
+            importPreviewRows.forEach((row, idx) => {
+              const nisLokal = String(row.NIS_LOKAL || row.nis_lokal || `262707${String(updatedStudentsList.length + idx + 1).padStart(3, '0')}`).trim();
+              const nisn = String(row.NISN || row.nisn || '').replace(/\D/g, '').padStart(10, '0').slice(0, 10);
+              const nik = String(row.NIK || row.nik || '').replace(/\D/g, '').padStart(16, '0').slice(0, 16);
+              const namaLengkap = String(row.NAMA_LENGKAP || row.NAMA_SISWA || row.nama_lengkap || '').trim();
+              if (!namaLengkap) return;
+
+              const rombel = String(row.ROMBEL || row.KELAS_ROMBEL || 'VII-A').trim();
+              const existingIdx = updatedStudentsList.findIndex((s) => s.nisLokal === nisLokal || (nisn !== '0000000000' && s.nisn === nisn));
+
+              if (existingIdx >= 0) {
+                const updatedObj = {
+                  ...updatedStudentsList[existingIdx],
+                  nisLokal,
+                  nisn,
+                  nik,
+                  namaLengkap,
+                  jenisKelamin: String(row.JK || updatedStudentsList[existingIdx].jenisKelamin || 'L').toUpperCase().startsWith('P') ? 'P' : 'L',
+                  tempatLahir: String(row.TEMPAT_LAHIR || updatedStudentsList[existingIdx].tempatLahir || 'Ciamis'),
+                  tanggalLahir: String(row.TANGGAL_LAHIR || updatedStudentsList[existingIdx].tanggalLahir || '2013-01-01'),
+                  rombelSaatIni: rombel,
+                  tingkat: rombel.split('-')[0] || 'VII',
+                  alamat: { ...updatedStudentsList[existingIdx].alamat, jalan: String(row.ALAMAT || updatedStudentsList[existingIdx].alamat?.jalan || '-') },
+                  orangTua: {
+                    ayah: { nama: String(row.NAMA_AYAH || updatedStudentsList[existingIdx].orangTua?.ayah?.nama || '-'), pekerjaan: 'Wiraswasta', noHp: String(row.NO_HP_ORTU || '-') },
+                    ibu: { nama: String(row.NAMA_IBU || updatedStudentsList[existingIdx].orangTua?.ibu?.nama || '-'), pekerjaan: 'Ibu Rumah Tangga', noHp: '-' },
+                  },
+                  pendidikanAwal: { ...updatedStudentsList[existingIdx].pendidikanAwal, asalSekolah: String(row.ASAL_SEKOLAH || updatedStudentsList[existingIdx].pendidikanAwal?.asalSekolah || '-') },
+                };
+                updatedStudentsList[existingIdx] = updatedObj;
+                affectedStudents.push(updatedObj);
+              } else {
+                const newObj = {
+                  id: `std-${Date.now()}-${idx}`,
+                  nisLokal,
+                  nisn,
+                  nik,
+                  noKK: '3207010000000001',
+                  noAkta: '3207-LU-2026-0001',
+                  namaLengkap,
+                  jenisKelamin: String(row.JK || 'L').toUpperCase().startsWith('P') ? 'P' : 'L',
+                  tempatLahir: String(row.TEMPAT_LAHIR || 'Ciamis'),
+                  tanggalLahir: String(row.TANGGAL_LAHIR || '2013-01-01'),
+                  agama: 'Islam',
+                  fotoUrl: '',
+                  rombelSaatIni: rombel,
+                  tingkat: rombel.split('-')[0] || 'VII',
+                  tahunMasuk: '2026/2027',
+                  statusSiswa: 'Aktif',
+                  sinkronRDM: false,
+                  sinkronEMIS: true,
+                  alamat: { jalan: String(row.ALAMAT || 'Ciamis'), rt: '001', rw: '001', dusunKelurahan: 'Ciamis', kecamatan: 'Ciamis', kabKota: 'Kabupaten Ciamis', kodePos: '46251' },
+                  orangTua: {
+                    ayah: { nama: String(row.NAMA_AYAH || '-'), pekerjaan: 'Wiraswasta', noHp: String(row.NO_HP_ORTU || '-') },
+                    ibu: { nama: String(row.NAMA_IBU || '-'), pekerjaan: 'Ibu Rumah Tangga', noHp: '-' },
+                  },
+                  kesejahteraan: { noKIP: '-', statusSosial: 'Reguler' },
+                  pendidikanAwal: { asalSekolah: String(row.ASAL_SEKOLAH || '-'), npsnAsal: '-', noSeriIjazah: '-' },
+                  berkasDigital: { pasFoto: false, kartuKeluarga: true, aktaKelahiran: true, ijazahSebelumnya: true, kartuKIP: false, skMutasiIjazahMTs: false },
+                  akademikSemester: { 1: createEmptySemesterRecord(1, rombel) },
+                  prestasi: [],
+                  mutasiKeluar: null,
+                };
+                updatedStudentsList.unshift(newObj);
+                affectedStudents.push(newObj);
+              }
+            });
+          } else {
+            // Mode Impor Nilai Akademik & Kokurikuler KMA 1503/2025
+            importPreviewRows.forEach((row) => {
+              const nisLokal = String(row.NIS_LOKAL || '').trim();
+              const nisn = String(row.NISN || '').trim();
+              const targetIdx = updatedStudentsList.findIndex((s) => (nisLokal && s.nisLokal === nisLokal) || (nisn && s.nisn === nisn));
+              if (targetIdx === -1) return;
+
+              const targetStd = updatedStudentsList[targetIdx];
+              const semNum = Math.min(6, Math.max(1, Number(row.SEMESTER || 1)));
+              const baseSem = targetStd.akademikSemester?.[semNum]
+                ? JSON.parse(JSON.stringify(targetStd.akademikSemester[semNum]))
+                : createEmptySemesterRecord(semNum, String(row.KELAS_ROMBEL || targetStd.rombelSaatIni));
+
+              baseSem.tahunAjaran = String(row.TAHUN_AJARAN || baseSem.tahunAjaran);
+              baseSem.kelas = String(row.KELAS_ROMBEL || baseSem.kelas);
+              baseSem.waliKelas = String(row.WALI_KELAS || baseSem.waliKelas);
+
+              STRUKTUR_MAPEL_KMA_1503.forEach((m) => {
+                const colKey = `NILAI_${m.kode}`;
+                if (row[colKey] !== undefined && row[colKey] !== '') {
+                  const numVal = Math.min(100, Math.max(0, Number(row[colKey]) || 0));
+                  baseSem.nilaiMapel[m.kode] = {
+                    angka: numVal,
+                    deskripsi: row[`DESK_${m.kode}`] || baseSem.nilaiMapel[m.kode]?.deskripsi || `Capaian kompetensi ${m.nama} baik.`,
+                  };
+                }
+              });
+
+              if (row.TEMA_KOKURIKULER) baseSem.kokurikuler.temaKegiatan = String(row.TEMA_KOKURIKULER);
+              if (row.NARASI_KOKURIKULER) baseSem.kokurikuler.narasiUmum = String(row.NARASI_KOKURIKULER);
+              const pcKeys = ['PC_ALLAH_RASUL', 'PC_ILMU', 'PC_LINGKUNGAN', 'PC_DIRI_SESAMA', 'PC_TANAH_AIR'];
+              pcKeys.forEach((pk, i) => {
+                if (row[pk] && ['BB', 'MB', 'BSH', 'SB'].includes(String(row[pk]).toUpperCase())) {
+                  baseSem.kokurikuler.pancaCinta[i].predikat = String(row[pk]).toUpperCase();
+                }
+              });
+              DELAPAN_DIMENSI_LULUSAN.forEach((d, i) => {
+                if (row[d.short] && ['BB', 'MB', 'BSH', 'SB'].includes(String(row[d.short]).toUpperCase())) {
+                  baseSem.kokurikuler.delapanDimensi[i].predikat = String(row[d.short]).toUpperCase();
+                }
+              });
+              if (row.SAKIT !== undefined) baseSem.absensi.sakit = Number(row.SAKIT) || 0;
+              if (row.IZIN !== undefined) baseSem.absensi.izin = Number(row.IZIN) || 0;
+              if (row.ALPHA !== undefined) baseSem.absensi.alpha = Number(row.ALPHA) || 0;
+              if (row.CATATAN_WALI_KELAS) baseSem.catatanWaliKelas = String(row.CATATAN_WALI_KELAS);
+
+              const updatedStd = {
+                ...targetStd,
+                sinkronRDM: true,
+                akademikSemester: { ...targetStd.akademikSemester, [semNum]: baseSem },
+              };
+              updatedStudentsList[targetIdx] = updatedStd;
+              affectedStudents.push(updatedStd);
+            });
+          }
+
+          if (affectedStudents.length === 0) {
+            showToast('Tidak ada data yang cocok atau valid untuk diimpor. Pastikan NIS Lokal / NISN sesuai.');
+            setIsImportingExcel(false);
+            return;
+          }
+
+          setStudents(updatedStudentsList);
+          saveLocalBackup(updatedStudentsList);
+
+          // Kirim batch upsert ke Supabase
+          const dbRows = affectedStudents.map(studentToDbRow);
+          await supabaseRequest(supabaseConfig, 'buku_induk_cloud?on_conflict=id', {
+            method: 'POST',
+            headers: { 'Prefer': 'resolution=merge-duplicates,return=representation' },
+            body: JSON.stringify(dbRows),
+          });
+
+          setDbStatus({ state: 'connected', message: `Tersimpan di Cloud Supabase (${updatedStudentsList.length} siswa)` });
+          addAuditLog('IMPOR EXCEL MASSAL', `${affectedStudents.length} Siswa (${importType.toUpperCase()})`, `Mengimpor data dari file ${importFileName} ke Supabase.`);
+          showToast(`Sukses! ${affectedStudents.length} data siswa berhasil diimpor dan tersimpan permanen di Supabase.`);
+          setImportPreviewRows([]);
+          setImportFileName('');
+          if (excelInputRef.current) excelInputRef.current.value = '';
+          setActiveMenu('buku_induk');
+        } catch (err) {
+          showToast(`Data diperbarui lokal, namun gagal sync ke Supabase: ${err.message}`);
+        } finally {
+          setIsImportingExcel(false);
+        }
+      };
+      const SQL_SETUP_SCRIPT = `-- JALANKAN SQL INI DI SUPABASE SQL EDITOR (https://aweyowkphrnjwhausodz.supabase.co)
+CREATE TABLE IF NOT EXISTS public.buku_induk_cloud (
+  id TEXT PRIMARY KEY,
+  nis_lokal TEXT NOT NULL,
+  nisn TEXT NOT NULL,
+  nik TEXT NOT NULL,
+  nama_lengkap TEXT NOT NULL,
+  rombel TEXT NOT NULL,
+  status_siswa TEXT NOT NULL DEFAULT 'Aktif',
+  payload JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Aktifkan RLS & izinkan akses baca/tulis dari aplikasi menggunakan Anon Key
+ALTER TABLE public.buku_induk_cloud ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Izinkan akses penuh aplikasi buku induk" ON public.buku_induk_cloud;
+CREATE POLICY "Izinkan akses penuh aplikasi buku induk"
+ON public.buku_induk_cloud
+FOR ALL
+TO anon, authenticated
+USING (true)
+WITH CHECK (true);
+
+ALTER TABLE IF EXISTS public.audit_logs
+ALTER COLUMN record_id TYPE TEXT USING record_id::TEXT;`;
 
       return (
         <div className="min-h-screen flex flex-col">
           {toast && (
-            <div className="fixed bottom-5 right-5 z-50 bg-emerald-900 text-white px-4 py-3 rounded-xl shadow-2xl border border-amber-400 text-xs font-semibold flex items-center gap-2">
-              <Icon name="check-circle-2" className="w-4 h-4 text-amber-400" />
+            <div className="fixed bottom-5 right-5 z-50 bg-emerald-900 text-white px-4 py-3 rounded-xl shadow-xl border border-amber-400 text-xs font-semibold flex items-center gap-2 max-w-md">
+              <Icon name="check-circle-2" className="w-4 h-4 text-amber-400 shrink-0" />
               <span>{toast}</span>
             </div>
           )}
 
-          {/* Header Utama */}
+          {/* Header */}
           <header className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-emerald-900 text-white shadow-md sticky top-0 z-30 border-b border-amber-500/30">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -619,29 +1477,38 @@
                     <h1 className="font-bold text-sm sm:text-base">SISTEM BUKU INDUK SISWA DIGITAL</h1>
                     <span className="text-[10px] font-bold bg-amber-400 text-emerald-950 px-2 py-0.5 rounded-full">KMA 1503/2025</span>
                   </div>
-                  <p className="text-[11px] text-emerald-200">MTsN 1 Ciamis • Kementerian Agama Kab. Ciamis (Standar EMIS 4.0 & RDM)</p>
+                  <p className="text-[11px] text-emerald-200">MTsN 1 Ciamis • Jl. Panyingkiran No. 70 Ciamis 46251</p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {/* Indikator Status Koneksi Supabase */}
                 <button
                   onClick={() => setIsSupabaseModalOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-950/80 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-900 cursor-pointer"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    dbStatus.state === 'connected'
+                      ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
+                      : dbStatus.state === 'error'
+                      ? 'bg-rose-900/90 border-rose-400 text-rose-100 animate-pulse'
+                      : 'bg-amber-900/80 border-amber-400 text-amber-100'
+                  }`}
                 >
                   <Icon name="database" className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Supabase Terhubung</span>
+                  <span>
+                    {isSavingCloud
+                      ? 'Menyimpan ke Cloud...'
+                      : dbStatus.state === 'connected'
+                      ? `Supabase Aktif (${students.length} Siswa)`
+                      : dbStatus.state === 'error'
+                      ? 'Setup Tabel Supabase (Klik)'
+                      : 'Menghubungkan...'}
+                  </span>
                 </button>
 
-                <div className="flex items-center gap-2 bg-emerald-950/60 border border-emerald-700 px-3 py-1.5 rounded-xl">
+                <div className="flex items-center gap-1.5 bg-emerald-950/60 border border-emerald-700 px-3 py-1.5 rounded-xl">
                   <Icon name="shield-check" className="w-4 h-4 text-amber-400" />
-                  <select
-                    value={currentRole}
-                    onChange={(e) => setCurrentRole(e.target.value)}
-                    className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer"
-                  >
-                    {Object.entries(ROLES_CONFIG).map(([k, v]) => (
-                      <option key={k} value={k} className="text-slate-900">{v.label}</option>
-                    ))}
+                  <select value={currentRole} onChange={(e) => setCurrentRole(e.target.value)} className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer">
+                    {Object.entries(ROLES_CONFIG).map(([k, v]) => <option key={k} value={k} className="text-slate-900">{v.label}</option>)}
                   </select>
                 </div>
               </div>
@@ -650,19 +1517,16 @@
             <div className="bg-emerald-950/50 border-t border-emerald-700/50">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 flex overflow-x-auto gap-1 py-1.5">
                 {[
-                  { id: 'dashboard', label: 'Dashboard Eksekutif', icon: 'layers' },
-                  { id: 'buku_induk', label: 'Buku Induk Peserta Didik', icon: 'users' },
-                  { id: 'kurikulum', label: 'Struktur KMA 1503/2025', icon: 'sparkles' },
-                  { id: 'audit', label: 'Audit Trail & Keamanan', icon: 'history' },
+                  { id: 'dashboard', label: 'Dashboard Eksekutif' },
+                  { id: 'buku_induk', label: 'Buku Induk & Input Nilai' },
+                  { id: 'impor_excel', label: 'Impor Data Excel' },
+                  { id: 'audit', label: 'Audit Trail' },
                 ].map((m) => (
                   <button
                     key={m.id}
                     onClick={() => { setActiveMenu(m.id); setSelectedStudentId(null); }}
-                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                      activeMenu === m.id ? 'bg-amber-400 text-emerald-950 shadow' : 'text-emerald-100 hover:bg-emerald-800/70'
-                    }`}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${activeMenu === m.id ? 'bg-amber-400 text-emerald-950 shadow' : 'text-emerald-100 hover:bg-emerald-800/70'}`}
                   >
-                    <Icon name={m.icon} className="w-3.5 h-3.5" />
                     {m.label}
                   </button>
                 ))}
@@ -670,43 +1534,61 @@
             </div>
           </header>
 
-          {/* Konten Utama */}
+          {/* Peringatan Otomatis jika Tabel Supabase Belum Dibuat */}
+          {dbStatus.state === 'error' && (
+            <div className="bg-rose-50 border-b border-rose-200 px-4 py-3 text-xs text-rose-950">
+              <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <strong>Perhatian Koneksi Supabase ({supabaseConfig.projectUrl}):</strong> Data belum bisa tersimpan karena tabel <code>buku_induk_cloud</code> belum dibuat atau kebijakan RLS belum diaktifkan ({dbStatus.message}).
+                </div>
+                <button
+                  onClick={() => setIsSupabaseModalOpen(true)}
+                  className="bg-rose-700 hover:bg-rose-800 text-white font-bold px-3.5 py-1.5 rounded-lg cursor-pointer shrink-0"
+                >
+                  Lihat Skrip SQL & Perbaiki Sekarang
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Main Content */}
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
             {activeMenu === 'dashboard' && (
               <div className="space-y-6">
-                <div className="bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-700 rounded-2xl p-6 text-white shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                  <div className="space-y-1.5 max-w-2xl">
-                    <div className="inline-flex items-center gap-1.5 bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                      Implementasi Penuh KMA Nomor 1503 Tahun 2025
-                    </div>
-                    <h2 className="text-lg sm:text-xl font-bold">Arsip Digital Buku Induk & Rekam Kurikulum Berbasis Cinta (KBC)</h2>
-                    <p className="text-xs text-emerald-100 leading-relaxed">
-                      Mendukung pencatatan Pembelajaran Mendalam (Deep Learning), integrasi Kokurikuler berbasis Panca Cinta & 8 Dimensi Profil Lulusan, serta mata pelajaran pilihan Koding & Kecerdasan Artifisial (KA).
+                <div className="bg-gradient-to-r from-emerald-800 to-teal-700 rounded-2xl p-6 text-white shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                  <div className="space-y-1 max-w-2xl">
+                    <span className="inline-block bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+                      Sinkronisasi Cloud Real-Time • KMA 1503/2025
+                    </span>
+                    <h2 className="text-lg sm:text-xl font-bold">Arsip Digital Buku Induk MTsN 1 Ciamis</h2>
+                    <p className="text-xs text-emerald-100">
+                      Setiap penambahan siswa baru, perubahan biodata, unggah pas foto, dan pengisian nilai otomatis disimpan ke database cloud Supabase ({supabaseConfig.projectUrl}).
                     </p>
                   </div>
-                  <button
-                    onClick={() => setActiveMenu('buku_induk')}
-                    className="bg-amber-400 hover:bg-amber-300 text-emerald-950 font-bold text-xs px-4 py-2.5 rounded-xl shadow flex items-center gap-2 shrink-0 cursor-pointer"
-                  >
-                    Buka Buku Induk Siswa <Icon name="chevron-right" className="w-4 h-4" />
-                  </button>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button onClick={() => loadStudentsFromSupabase()} className="bg-emerald-950/70 hover:bg-emerald-950 border border-emerald-400/50 text-white font-semibold text-xs px-4 py-2.5 rounded-xl cursor-pointer">
+                      Muat Ulang dari Supabase
+                    </button>
+                    <button onClick={() => setActiveMenu('buku_induk')} className="bg-amber-400 hover:bg-amber-300 text-emerald-950 font-bold text-xs px-4 py-2.5 rounded-xl shadow cursor-pointer">
+                      Buka Buku Induk →
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                    <div className="text-slate-500 text-xs font-semibold mb-1">Total Peserta Didik Terdaftar</div>
-                    <div className="text-2xl font-extrabold text-slate-900">{students.length} Siswa</div>
-                    <div className="text-[11px] text-emerald-700 mt-1 font-semibold">Sinkronisasi EMIS 4.0 & RDM Aktif</div>
+                    <div className="text-xs font-semibold text-slate-500">Total Siswa di Database Cloud</div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-1">{students.length} Siswa</div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                    <div className="text-slate-500 text-xs font-semibold mb-1">Kurikulum Acuan</div>
-                    <div className="text-base font-extrabold text-emerald-800">KMA No. 1503 Tahun 2025</div>
-                    <div className="text-[11px] text-slate-500 mt-1">Panca Cinta & 8 Dimensi Profil Lulusan</div>
+                    <div className="text-xs font-semibold text-slate-500">Status Penyimpanan Cloud</div>
+                    <div className={`text-sm font-bold mt-2 ${dbStatus.state === 'connected' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {dbStatus.state === 'connected' ? '✓ Aktif & Tersinkron' : '⚠ Perlu Setup Tabel SQL'}
+                    </div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                    <div className="text-slate-500 text-xs font-semibold mb-1">Database Cloud</div>
-                    <div className="text-sm font-mono font-bold text-slate-800 truncate">{supabaseConfig.projectUrl}</div>
-                    <div className="text-[11px] text-emerald-700 mt-1 font-semibold">● Terkoneksi & Terproteksi RLS</div>
+                    <div className="text-xs font-semibold text-slate-500">Endpoint Supabase</div>
+                    <div className="text-xs font-mono font-bold text-teal-800 mt-2 truncate">{supabaseConfig.projectUrl}</div>
                   </div>
                 </div>
               </div>
@@ -715,329 +1597,390 @@
             {activeMenu === 'buku_induk' && (
               <>
                 {selectedStudent ? (
-                  <div className="space-y-4">
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                        <button
-                          onClick={() => setSelectedStudentId(null)}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg cursor-pointer"
-                        >
-                          <Icon name="chevron-left" className="w-4 h-4" /> Kembali ke Daftar Induk
-                        </button>
-                        <button
-                          onClick={() => setPrintStudent(selectedStudent)}
-                          className="inline-flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow cursor-pointer"
-                        >
-                          <Icon name="printer" className="w-4 h-4 text-amber-300" /> Cetak Lembar Buku Induk
-                        </button>
-                      </div>
-
-                      <div className="pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div>
-                          <h2 className="text-lg font-bold text-slate-900">{selectedStudent.namaLengkap}</h2>
-                          <p className="text-xs text-slate-600 mt-1">
-                            NIS Lokal: <strong className="font-mono">{selectedStudent.nisLokal}</strong> • NISN: <strong className="font-mono">{selectedStudent.nisn}</strong> • NIK: <strong className="font-mono">{selectedStudent.nik}</strong> • Rombel: <strong className="text-emerald-700">{selectedStudent.rombelSaatIni}</strong>
-                          </p>
-                        </div>
-                        <VerificationQRCode value={`MTsN1CMS-${selectedStudent.nisLokal}`} size={54} />
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5 pt-4 mt-4 border-t border-slate-100">
-                        {[
-                          { id: 'identitas', label: '1. Identitas & Orang Tua' },
-                          { id: 'akademik', label: '2. Akademik KMA 1503/2025' },
-                          { id: 'kokurikuler', label: '3. Kokurikuler (Panca Cinta)' },
-                        ].map((t) => (
-                          <button
-                            key={t.id}
-                            onClick={() => setActiveProfileTab(t.id)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                              activeProfileTab === t.id ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {t.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-xs">
-                      {activeProfileTab === 'identitas' && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="space-y-2">
-                            <h3 className="font-bold text-sm text-emerald-900 border-b pb-1">Biodata Kependudukan</h3>
-                            <div>Tempat, Tanggal Lahir: <strong>{selectedStudent.tempatLahir}, {selectedStudent.tanggalLahir}</strong></div>
-                            <div>Jenis Kelamin: <strong>{selectedStudent.jenisKelamin === 'L' ? 'Laki-laki' : 'Perempuan'}</strong></div>
-                            <div>Alamat: <strong>{selectedStudent.alamat.jalan}, {selectedStudent.alamat.dusunKelurahan}, {selectedStudent.alamat.kecamatan}</strong></div>
-                            <div>Asal MI/SD: <strong>{selectedStudent.pendidikanAwal.asalSekolah}</strong></div>
-                          </div>
-                          <div className="space-y-2">
-                            <h3 className="font-bold text-sm text-emerald-900 border-b pb-1">Data Orang Tua Kandung</h3>
-                            <div>Nama Ayah: <strong>{selectedStudent.orangTua.ayah.nama}</strong> ({selectedStudent.orangTua.ayah.pekerjaan})</div>
-                            <div>Nama Ibu: <strong>{selectedStudent.orangTua.ibu.nama}</strong> ({selectedStudent.orangTua.ibu.pekerjaan})</div>
-                            <div>Program Kesejahteraan: <strong>{selectedStudent.kesejahteraan.statusSosial}</strong></div>
-                          </div>
-                        </div>
-                      )}
-
-                      {activeProfileTab === 'akademik' && (
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left border-collapse">
-                            <thead>
-                              <tr className="bg-slate-100 border-b">
-                                <th className="py-2 px-3">Kode</th>
-                                <th className="py-2 px-3">Mata Pelajaran (KMA 1503/2025)</th>
-                                <th className="py-2 px-3 text-center">Nilai</th>
-                                <th className="py-2 px-3">Capaian Kompetensi</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y">
-                              {STRUKTUR_MAPEL_KMA_1503.map((m) => {
-                                const n = Object.values(selectedStudent.akademikSemester)[0]?.nilaiMapel[m.kode];
-                                return (
-                                  <tr key={m.kode}>
-                                    <td className="py-2 px-3 font-mono font-bold text-emerald-800">{m.kode}</td>
-                                    <td className="py-2 px-3 font-semibold">{m.nama}</td>
-                                    <td className="py-2 px-3 text-center font-bold text-emerald-700">{n?.angka ?? '-'}</td>
-                                    <td className="py-2 px-3 text-slate-600">{n?.deskripsi ?? '-'}</td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-
-                      {activeProfileTab === 'kokurikuler' && (
-                        <div className="space-y-4">
-                          <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-xl">
-                            <div className="font-bold text-emerald-950 text-sm">
-                              {Object.values(selectedStudent.akademikSemester)[0]?.kokurikuler.temaKegiatan}
-                            </div>
-                            <p className="text-slate-700 mt-1">
-                              {Object.values(selectedStudent.akademikSemester)[0]?.kokurikuler.narasiUmum}
-                            </p>
-                          </div>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                              <h4 className="font-bold text-emerald-900 mb-2">Capaian Panca Cinta</h4>
-                              {Object.values(selectedStudent.akademikSemester)[0]?.kokurikuler.pancaCinta.map((pc, i) => (
-                                <div key={i} className="p-2.5 border rounded-lg mb-2 bg-slate-50">
-                                  <strong>{pc.aspek}</strong> — <span className="font-bold text-indigo-700">[{pc.predikat}]</span>
-                                  <p className="text-slate-600 mt-0.5">{pc.catatan}</p>
-                                </div>
-                              ))}
-                            </div>
-                            <div>
-                              <h4 className="font-bold text-emerald-900 mb-2">8 Dimensi Profil Lulusan</h4>
-                              {Object.values(selectedStudent.akademikSemester)[0]?.kokurikuler.delapanDimensi.map((d, i) => (
-                                <div key={i} className="p-2.5 border rounded-lg mb-2 bg-slate-50 flex justify-between">
-                                  <span>{d.dimensi}</span>
-                                  <strong className="text-emerald-700">{d.predikat}</strong>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <StudentDetailView
+                    student={selectedStudent}
+                    onBack={() => setSelectedStudentId(null)}
+                    onPrint={(std) => setPrintStudent(std)}
+                    onUpdateStudent={handleUpdateStudent}
+                    currentRole={currentRole}
+                    addAuditLog={addAuditLog}
+                  />
                 ) : (
                   <div className="space-y-4">
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                      <input
-                        type="text"
-                        placeholder="Cari Nama Siswa, NIS Lokal, NISN, atau NIK..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600"
-                      />
-                      {ROLES_CONFIG[currentRole].canEdit && (
-                        <button
-                          onClick={() => setIsAddModalOpen(true)}
-                          className="inline-flex items-center justify-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow cursor-pointer"
-                        >
-                          <Icon name="plus" className="w-4 h-4" /> Registrasi Siswa Baru
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1">
+                        <input
+                          type="text"
+                          placeholder="Cari Nama Siswa, NIS Lokal, NISN, atau NIK..."
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600"
+                        />
+                        <select value={filterRombel} onChange={(e) => setFilterRombel(e.target.value)} className="border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold bg-white">
+                          <option value="SEMUA">Semua Rombel (VII-A – IX-G)</option>
+                          {DAFTAR_ROMBEL.map((r) => <option key={r} value={r}>Kelas {r}</option>)}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button onClick={() => exportToEMISExcel(students)} className="bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer">
+                          Ekspor Excel EMIS
                         </button>
-                      )}
+                        {ROLES_CONFIG[currentRole].canEdit && (
+                          <button onClick={() => setIsAddModalOpen(true)} className="inline-flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow cursor-pointer">
+                            <Icon name="plus" className="w-4 h-4" /> Input Siswa Baru
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="bg-emerald-900 text-white">
-                              <th className="py-3 px-4">NIS Lokal / NISN</th>
-                              <th className="py-3 px-4">Nama Lengkap & NIK</th>
-                              <th className="py-3 px-4">Rombel</th>
-                              <th className="py-3 px-4">Asal MI/SD</th>
-                              <th className="py-3 px-4 text-right">Aksi</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {filteredStudents.map((std) => (
-                              <tr key={std.id} className="hover:bg-emerald-50/40">
-                                <td className="py-3 px-4 font-mono">
-                                  <div className="font-bold">{std.nisLokal}</div>
-                                  <div className="text-[11px] text-slate-500">NISN: {std.nisn}</div>
-                                </td>
-                                <td className="py-3 px-4">
-                                  <div className="font-bold">{std.namaLengkap}</div>
-                                  <div className="text-[11px] font-mono text-slate-500">NIK: {std.nik}</div>
-                                </td>
-                                <td className="py-3 px-4">
-                                  <span className="px-2.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">{std.rombelSaatIni}</span>
-                                </td>
-                                <td className="py-3 px-4 text-slate-600">{std.pendidikanAwal.asalSekolah}</td>
-                                <td className="py-3 px-4 text-right">
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      onClick={() => setSelectedStudentId(std.id)}
-                                      className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-lg font-semibold cursor-pointer"
-                                    >
-                                      Detail Induk
-                                    </button>
-                                    <button
-                                      onClick={() => setPrintStudent(std)}
-                                      className="p-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg cursor-pointer"
-                                      title="Cetak Lembar Buku Induk"
-                                    >
-                                      <Icon name="printer" className="w-4 h-4" />
-                                    </button>
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-emerald-900 text-white">
+                            <th className="py-3 px-4">NIS Lokal / NISN</th>
+                            <th className="py-3 px-4">Nama Lengkap</th>
+                            <th className="py-3 px-4">Rombel</th>
+                            <th className="py-3 px-4">Asal MI / SD</th>
+                            <th className="py-3 px-4 text-right">Aksi Buku Induk</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredStudents.map((std) => (
+                            <tr key={std.id} className="hover:bg-emerald-50/40">
+                              <td className="py-3 px-4 font-mono">
+                                <div className="font-bold">{std.nisLokal}</div>
+                                <div className="text-[11px] text-slate-500">NISN: {std.nisn}</div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2.5">
+                                  <div className="w-8 h-10 rounded bg-emerald-100 border border-emerald-300 overflow-hidden flex items-center justify-center shrink-0">
+                                    {std.fotoUrl ? <img src={std.fotoUrl} alt={std.namaLengkap} className="w-full h-full object-cover" /> : <span className="font-bold text-emerald-800 text-[11px]">{std.namaLengkap.charAt(0)}</span>}
                                   </div>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                                  <span className="font-bold">{std.namaLengkap}</span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-4"><span className="px-2.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">{std.rombelSaatIni}</span></td>
+                              <td className="py-3 px-4 text-slate-600">{std.pendidikanAwal?.asalSekolah}</td>
+                              <td className="py-3 px-4 text-right space-x-1.5">
+                                <button onClick={() => setSelectedStudentId(std.id)} className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-lg font-semibold cursor-pointer">
+                                  Buka Induk & Isi Nilai
+                                </button>
+                                <button onClick={() => setPrintStudent(std)} className="bg-amber-100 hover:bg-amber-200 text-amber-950 px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer">
+                                  Cetak
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {filteredStudents.length === 0 && (
+                            <tr>
+                              <td colSpan="5" className="py-8 text-center text-slate-500">
+                                Belum ada data siswa di tabel Supabase. Klik <strong>"+ Input Siswa Baru"</strong> untuk menyimpan data pertama Anda.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}
               </>
             )}
 
-            {activeMenu === 'kurikulum' && (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5 text-xs">
-                <h2 className="text-base font-bold text-emerald-950">Pedoman Kurikulum MTsN 1 Ciamis (KMA Nomor 1503 Tahun 2025)</h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
-                    <h3 className="font-bold text-sm text-emerald-900 mb-2">Kurikulum Berbasis Cinta (Panca Cinta)</h3>
-                    <ul className="space-y-1.5">
-                      {PANCA_CINTA_ITEMS.map((p, i) => (
-                        <li key={p.id} className="bg-white p-2 rounded border border-emerald-100 font-semibold">{i + 1}. {p.label}</li>
-                      ))}
-                    </ul>
+            {activeMenu === 'impor_excel' && (
+              <div className="space-y-5 text-xs">
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div>
+                      <h2 className="text-base font-bold text-emerald-950 flex items-center gap-2">
+                        <Icon name="file-spreadsheet" className="w-5 h-5 text-emerald-700" />
+                        Impor Data Siswa & Nilai Rapor dari Excel (.xlsx / .xls / .csv)
+                      </h2>
+                      <p className="text-slate-600 mt-1">
+                        Unggah file Excel untuk memasukkan biodata peserta didik baru secara massal atau mengimpor nilai intrakurikuler & kokurikuler (KMA 1503/2025) langsung ke Supabase.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={downloadBiodataExcelTemplate}
+                        className="inline-flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold px-3.5 py-2 rounded-xl cursor-pointer"
+                      >
+                        <Icon name="download" className="w-4 h-4 text-emerald-700" /> Template Biodata Siswa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadExcelTemplate(students)}
+                        className="inline-flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold px-3.5 py-2 rounded-xl cursor-pointer"
+                      >
+                        <Icon name="download" className="w-4 h-4 text-amber-700" /> Template Nilai KMA 1503
+                      </button>
+                    </div>
                   </div>
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
-                    <h3 className="font-bold text-sm text-amber-950 mb-2">8 Dimensi Profil Lulusan</h3>
-                    <ul className="space-y-1.5">
-                      {DELAPAN_DIMENSI_LULUSAN.map((d, i) => (
-                        <li key={d.id} className="bg-white p-2 rounded border border-amber-100 font-semibold">{i + 1}. {d.label}</li>
-                      ))}
-                    </ul>
+
+                  {/* Pilihan Jenis Impor & Area Unggah File */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="space-y-2">
+                      <label className="block font-bold text-slate-800">1. Pilih Jenis Data Excel:</label>
+                      <div className="space-y-2">
+                        <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${importType === 'biodata' ? 'border-emerald-600 bg-emerald-50/70' : 'border-slate-200 bg-slate-50'}`}>
+                          <input type="radio" name="importType" checked={importType === 'biodata'} onChange={() => setImportType('biodata')} className="mt-0.5" />
+                          <div>
+                            <div className="font-bold text-slate-900">Biodata Peserta Didik Baru</div>
+                            <div className="text-[11px] text-slate-600">Kolom: NIS_LOKAL, NISN, NIK, NAMA_LENGKAP, JK, ROMBEL, ASAL_SEKOLAH, NAMA_AYAH, NAMA_IBU</div>
+                          </div>
+                        </label>
+                        <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${importType === 'nilai' ? 'border-emerald-600 bg-emerald-50/70' : 'border-slate-200 bg-slate-50'}`}>
+                          <input type="radio" name="importType" checked={importType === 'nilai'} onChange={() => setImportType('nilai')} className="mt-0.5" />
+                          <div>
+                            <div className="font-bold text-slate-900">Nilai Semester & Kokurikuler</div>
+                            <div className="text-[11px] text-slate-600">Kolom: NIS_LOKAL / NISN, SEMESTER (1-6), NILAI_QH .. NILAI_ML_TH, PC_ALLAH_RASUL, dll.</div>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-2 flex flex-col justify-between border-2 border-dashed border-emerald-300 rounded-2xl p-6 bg-emerald-50/30 text-center">
+                      <div className="space-y-2 my-auto">
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
+                          <Icon name="upload" className="w-6 h-6" />
+                        </div>
+                        <div className="font-bold text-sm text-emerald-950">
+                          {importFileName ? `File Terpilih: ${importFileName}` : 'Pilih File Excel (.xlsx, .xls, .csv)'}
+                        </div>
+                        <p className="text-slate-600 max-w-md mx-auto">
+                          Pastikan baris pertama file Excel berisi judul kolom sesuai template. Sistem akan otomatis mendeteksi dan mencocokkan NIS Lokal / NISN siswa.
+                        </p>
+                        <div className="pt-2">
+                          <input
+                            ref={excelInputRef}
+                            type="file"
+                            accept=".xlsx,.xls,.csv"
+                            onChange={handleExcelFileUpload}
+                            className="hidden"
+                            id="excel-file-upload"
+                          />
+                          <label
+                            htmlFor="excel-file-upload"
+                            className="inline-flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-5 py-2.5 rounded-xl shadow cursor-pointer"
+                          >
+                            <Icon name="folder-open" className="w-4 h-4" /> Pilih File dari Komputer
+                          </label>
+                        </div>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Tabel Pratinjau Hasil Pembacaan Excel */}
+                  {importPreviewRows.length > 0 && (
+                    <div className="space-y-3 pt-4 border-t border-slate-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-bold text-sm text-emerald-950">
+                            Pratinjau Data Excel ({importPreviewRows.length} Baris Terdeteksi — Mode: {importType === 'biodata' ? 'Biodata Siswa' : 'Nilai Semester'})
+                          </h3>
+                          <p className="text-slate-500">Periksa kesesuaian kolom sebelum menyimpan permanen ke Supabase.</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => { setImportPreviewRows([]); setImportFileName(''); if (excelInputRef.current) excelInputRef.current.value = ''; }}
+                            className="px-3.5 py-2 border border-slate-300 rounded-xl font-semibold hover:bg-slate-50 cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isImportingExcel || !ROLES_CONFIG[currentRole]?.canEdit}
+                            onClick={handleProcessExcelImport}
+                            className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-emerald-950 font-bold px-5 py-2 rounded-xl shadow cursor-pointer disabled:opacity-50"
+                          >
+                            <Icon name="database" className="w-4 h-4" />
+                            {isImportingExcel ? 'Mengimpor ke Supabase...' : `Proses Impor ${importPreviewRows.length} Data ke Supabase`}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-80">
+                        <table className="w-full text-left border-collapse">
+                          <thead className="sticky top-0 bg-emerald-900 text-white">
+                            <tr>
+                              <th className="py-2 px-3">#</th>
+                              {Object.keys(importPreviewRows[0]).slice(0, 10).map((col) => (
+                                <th key={col} className="py-2 px-3 whitespace-nowrap">{col}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {importPreviewRows.slice(0, 25).map((r, idx) => (
+                              <tr key={idx} className="hover:bg-slate-50">
+                                <td className="py-1.5 px-3 font-mono text-slate-400">{idx + 1}</td>
+                                {Object.keys(importPreviewRows[0]).slice(0, 10).map((col) => (
+                                  <td key={col} className="py-1.5 px-3 whitespace-nowrap">{String(r[col] ?? '')}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {activeMenu === 'audit' && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-xs">
-                <h2 className="text-base font-bold text-emerald-950 mb-3">Log Audit Perubahan Data Buku Induk</h2>
-                <div className="divide-y">
-                  {auditLogs.map((l) => (
-                    <div key={l.id} className="py-2.5 flex justify-between gap-2">
-                      <div><strong>[{l.aksi}]</strong> {l.target} — <span className="text-slate-600">{l.detail}</span></div>
-                      <div className="font-mono text-slate-400">{l.waktu}</div>
-                    </div>
-                  ))}
-                </div>
+                <h2 className="text-base font-bold text-emerald-950 mb-3">Audit Trail Aktivitas Buku Induk</h2>
+                <table className="w-full text-left border-collapse border border-slate-200">
+                  <thead>
+                    <tr className="bg-slate-100 border-b">
+                      <th className="py-2 px-3">Waktu</th>
+                      <th className="py-2 px-3">Pengguna</th>
+                      <th className="py-2 px-3">Aktivitas</th>
+                      <th className="py-2 px-3">Objek</th>
+                      <th className="py-2 px-3">Keterangan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {auditLogs.map((l) => (
+                      <tr key={l.id}>
+                        <td className="py-2 px-3 font-mono text-slate-500">{l.waktu}</td>
+                        <td className="py-2 px-3 font-semibold">{l.user}</td>
+                        <td className="py-2 px-3 font-bold text-emerald-800">{l.aksi}</td>
+                        <td className="py-2 px-3">{l.target}</td>
+                        <td className="py-2 px-3 text-slate-600">{l.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </main>
 
-          {/* Modal Registrasi Siswa Baru */}
+          {/* Modal Registrasi / Input Data Siswa Baru */}
           {isAddModalOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl text-xs">
-                <div className="px-5 py-4 bg-emerald-800 text-white flex justify-between items-center">
-                  <h3 className="font-bold text-sm">Registrasi Peserta Didik Baru</h3>
+            <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden text-xs">
+                <div className="px-5 py-3.5 bg-emerald-800 text-white font-bold flex justify-between items-center">
+                  <span>Input Data Peserta Didik Baru (Simpan Otomatis ke Supabase)</span>
                   <button onClick={() => setIsAddModalOpen(false)} className="cursor-pointer"><Icon name="x" className="w-4 h-4" /></button>
                 </div>
-                <form onSubmit={handleCreateStudent} className="p-5 space-y-3">
-                  {formErr && <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-semibold">{formErr}</div>}
-                  <div className="grid grid-cols-2 gap-3">
+                <form onSubmit={handleCreateStudent} className="p-5 overflow-y-auto space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block font-semibold mb-1">NIS Lokal *</label>
-                      <input type="text" required value={newStd.nisLokal} onChange={(e) => setNewStd({ ...newStd, nisLokal: e.target.value })} className="w-full border rounded-lg px-3 py-2 font-mono" />
+                      <input type="text" value={newStd.nisLokal} onChange={(e) => setNewStd({ ...newStd, nisLokal: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 font-mono" required />
                     </div>
-                    <div>
-                      <label className="block font-semibold mb-1">Rombel *</label>
-                      <select value={newStd.rombelSaatIni} onChange={(e) => setNewStd({ ...newStd, rombelSaatIni: e.target.value })} className="w-full border rounded-lg px-3 py-2">
-                        <option value="VII-A">VII-A</option>
-                        <option value="VII-B">VII-B</option>
-                        <option value="VIII-A">VIII-A</option>
-                        <option value="IX-A">IX-A</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold mb-1">NISN (10 Digit) *</label>
-                      <input type="text" maxLength={10} required value={newStd.nisn} onChange={(e) => setNewStd({ ...newStd, nisn: e.target.value.replace(/\D/g, '') })} className="w-full border rounded-lg px-3 py-2 font-mono" />
+                      <input type="text" maxLength="10" placeholder="10 digit angka" value={newStd.nisn} onChange={(e) => setNewStd({ ...newStd, nisn: e.target.value.replace(/\D/g, '') })} className="w-full border rounded-lg px-2.5 py-2 font-mono" required />
                     </div>
                     <div>
                       <label className="block font-semibold mb-1">NIK (16 Digit) *</label>
-                      <input type="text" maxLength={16} required value={newStd.nik} onChange={(e) => setNewStd({ ...newStd, nik: e.target.value.replace(/\D/g, '') })} className="w-full border rounded-lg px-3 py-2 font-mono" />
+                      <input type="text" maxLength="16" placeholder="16 digit angka" value={newStd.nik} onChange={(e) => setNewStd({ ...newStd, nik: e.target.value.replace(/\D/g, '') })} className="w-full border rounded-lg px-2.5 py-2 font-mono" required />
                     </div>
                   </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Nama Lengkap Sesuai Akta *</label>
-                    <input type="text" required value={newStd.namaLengkap} onChange={(e) => setNewStd({ ...newStd, namaLengkap: e.target.value })} className="w-full border rounded-lg px-3 py-2" />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold mb-1">Nama Lengkap Sesuai Akta *</label>
+                      <input type="text" value={newStd.namaLengkap} onChange={(e) => setNewStd({ ...newStd, namaLengkap: e.target.value })} className="w-full border rounded-lg px-3 py-2" required />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Rombel *</label>
+                      <select value={newStd.rombelSaatIni} onChange={(e) => setNewStd({ ...newStd, rombelSaatIni: e.target.value })} className="w-full border rounded-lg px-3 py-2 font-semibold">
+                        {DAFTAR_ROMBEL.map((r) => <option key={r} value={r}>Kelas {r}</option>)}
+                      </select>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Asal Sekolah (MI / SD) *</label>
-                    <input type="text" required value={newStd.asalSekolah} onChange={(e) => setNewStd({ ...newStd, asalSekolah: e.target.value })} className="w-full border rounded-lg px-3 py-2" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Asal MI / SD *</label>
+                      <input type="text" placeholder="Contoh: MIN 1 Ciamis" value={newStd.asalSekolah} onChange={(e) => setNewStd({ ...newStd, asalSekolah: e.target.value })} className="w-full border rounded-lg px-3 py-2" required />
+                    </div>
                     <div>
                       <label className="block font-semibold mb-1">Nama Ayah *</label>
-                      <input type="text" required value={newStd.namaAyah} onChange={(e) => setNewStd({ ...newStd, namaAyah: e.target.value })} className="w-full border rounded-lg px-3 py-2" />
+                      <input type="text" value={newStd.namaAyah} onChange={(e) => setNewStd({ ...newStd, namaAyah: e.target.value })} className="w-full border rounded-lg px-3 py-2" required />
                     </div>
                     <div>
                       <label className="block font-semibold mb-1">Nama Ibu *</label>
-                      <input type="text" required value={newStd.namaIbu} onChange={(e) => setNewStd({ ...newStd, namaIbu: e.target.value })} className="w-full border rounded-lg px-3 py-2" />
+                      <input type="text" value={newStd.namaIbu} onChange={(e) => setNewStd({ ...newStd, namaIbu: e.target.value })} className="w-full border rounded-lg px-3 py-2" required />
                     </div>
                   </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Alamat Lengkap</label>
+                    <input type="text" value={newStd.jalan} onChange={(e) => setNewStd({ ...newStd, jalan: e.target.value })} className="w-full border rounded-lg px-3 py-2" />
+                  </div>
                   <div className="flex justify-end gap-2 pt-3 border-t">
-                    <button type="button" onClick={() => setIsAddModalOpen(false)} className="px-4 py-2 border rounded-lg font-semibold cursor-pointer">Batal</button>
-                    <button type="submit" className="px-4 py-2 bg-emerald-700 text-white rounded-lg font-semibold cursor-pointer">Simpan ke Buku Induk</button>
+                    <button type="button" onClick={() => setIsAddModalOpen(false)} className="px-4 py-2 border rounded-lg cursor-pointer">Batal</button>
+                    <button type="submit" disabled={isSavingCloud} className="px-5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold cursor-pointer">
+                      {isSavingCloud ? 'Menyimpan ke Cloud...' : 'Simpan ke Supabase'}
+                    </button>
                   </div>
                 </form>
               </div>
             </div>
           )}
 
-          {/* Modal Info Koneksi Supabase */}
+          {/* Modal Pengaturan & SQL Setup Supabase */}
           {isSupabaseModalOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl text-xs">
-                <div className="px-5 py-4 bg-emerald-900 text-white flex justify-between items-center">
-                  <h3 className="font-bold text-sm">Koneksi Database Supabase MTsN 1 Ciamis</h3>
+            <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden text-xs">
+                <div className="px-5 py-3.5 bg-emerald-900 text-white font-bold flex justify-between items-center">
+                  <span>Konfigurasi & Inisialisasi Tabel Database Supabase</span>
                   <button onClick={() => setIsSupabaseModalOpen(false)} className="cursor-pointer"><Icon name="x" className="w-4 h-4" /></button>
                 </div>
-                <div className="p-5 space-y-3">
-                  <div>
-                    <label className="block font-bold mb-1">Supabase Project URL</label>
-                    <input type="text" value={supabaseConfig.projectUrl} onChange={(e) => setSupabaseConfig({ ...supabaseConfig, projectUrl: e.target.value })} className="w-full border rounded-lg px-3 py-2 font-mono bg-slate-50" />
+
+                <div className="p-5 overflow-y-auto space-y-4">
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 text-amber-950 space-y-2">
+                    <div className="font-bold text-sm">Mengapa data belum tersimpan di Supabase?</div>
+                    <p>
+                      Supabase memerlukan tabel <code>public.buku_induk_cloud</code> dan kebijakan <strong>Row Level Security (RLS)</strong> yang mengizinkan operasi <code>INSERT</code>/<code>UPDATE</code>/<code>SELECT</code>. Salin skrip SQL di bawah ini, lalu jalankan di menu <strong>SQL Editor</strong> pada dashboard Supabase Anda:
+                    </p>
+                    <pre className="bg-slate-900 text-emerald-300 p-3 rounded-lg font-mono text-[10.5px] overflow-x-auto select-all">{SQL_SETUP_SCRIPT}</pre>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(SQL_SETUP_SCRIPT);
+                          showToast('Skrip SQL berhasil disalin! Tempelkan di SQL Editor Supabase Anda.');
+                        }}
+                        className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3.5 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        Salin Skrip SQL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={seedInitialDataToSupabase}
+                        className="bg-amber-500 hover:bg-amber-400 text-emerald-950 font-bold px-3.5 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        Unggah Data Contoh ke Supabase
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block font-bold mb-1">Publishable / Anon Key</label>
-                    <textarea rows={2} value={supabaseConfig.anonKey} onChange={(e) => setSupabaseConfig({ ...supabaseConfig, anonKey: e.target.value })} className="w-full border rounded-lg px-3 py-2 font-mono bg-slate-50" />
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button onClick={() => { setIsSupabaseModalOpen(false); showToast('Koneksi Supabase tersimpan.'); }} className="px-4 py-2 bg-emerald-700 text-white rounded-lg font-semibold cursor-pointer">Tutup & Simpan</button>
-                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      try { localStorage.setItem('mtsn1_supabase_cfg', JSON.stringify(supabaseConfig)); } catch {}
+                      loadStudentsFromSupabase(supabaseConfig);
+                      setIsSupabaseModalOpen(false);
+                    }}
+                    className="space-y-3 border-t pt-3"
+                  >
+                    <div>
+                      <label className="block font-bold mb-1">Supabase Project URL</label>
+                      <input type="url" value={supabaseConfig.projectUrl} onChange={(e) => setSupabaseConfig({ ...supabaseConfig, projectUrl: e.target.value })} className="w-full border rounded-lg px-3 py-2 font-mono" required />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Supabase Publishable / Anon Key</label>
+                      <textarea rows="2" value={supabaseConfig.anonKey} onChange={(e) => setSupabaseConfig({ ...supabaseConfig, anonKey: e.target.value })} className="w-full border rounded-lg px-3 py-2 font-mono" required />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button type="button" onClick={() => setIsSupabaseModalOpen(false)} className="px-4 py-2 border rounded-lg cursor-pointer">Tutup</button>
+                      <button type="submit" className="px-4 py-2 bg-emerald-700 text-white rounded-lg font-bold cursor-pointer">Simpan & Tes Koneksi</button>
+                    </div>
+                  </form>
                 </div>
               </div>
             </div>
